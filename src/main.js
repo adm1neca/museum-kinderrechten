@@ -1,4 +1,4 @@
-import { EYE_HEIGHT, WALL_THICKNESS, compileMuseum, validateMuseum } from './layout.js';
+import { EYE_HEIGHT, WALL_THICKNESS, compileMuseum, relingLayout, uncoveredSpans, validateMuseum } from './layout.js';
 import { createDamaskCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases } from './paintings.js';
 import { resolve } from './nav.js';
 
@@ -21,6 +21,9 @@ const DAMASK_TILE_WIDTH = 0.5;
 const DAMASK_TILE_HEIGHT = 0.7;
 const PARQUET_TILE = 2.2;
 const HALF_WALL = WALL_THICKNESS / 2;
+const ARCHITRAVE_WIDTH = 0.18;
+const ARCHITRAVE_DEPTH = 0.04;
+const RELING_POST_RADIUS = 0.06;
 const MAX_LIGHTS = 14;
 const OTHER_LIGHT_COUNT = 3;
 const SPOT_BUDGET = Math.max(0, MAX_LIGHTS - OTHER_LIGHT_COUNT);
@@ -67,8 +70,9 @@ let mahoganyFlat = null;
 let corniceMaterial = null;
 let wallCoreMaterial = null;
 let partitionCoreMaterial = null;
-let benchMaterial = null;
 let fabricMaterial = null;
+let velvetMaterial = null;
+let marbleMaterial = null;
 
 let yaw = 0;
 let pitch = 0;
@@ -248,20 +252,30 @@ function setupMaterials() {
     metalness: 0
   });
 
-  benchMaterial = new THREE.MeshStandardMaterial({
-    color: 0x8b6748,
-    roughness: 0.8,
-    metalness: 0,
-    envMap,
-    envMapIntensity: 0.3
-  });
-
   fabricMaterial = new THREE.MeshStandardMaterial({
     color: 0x4f5c43,
     roughness: 0.95,
     metalness: 0,
     envMap,
     envMapIntensity: 0.15
+  });
+
+  velvetMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x1f4633,
+    roughness: 0.94,
+    metalness: 0,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.8,
+    envMap,
+    envMapIntensity: 0.22
+  });
+
+  marbleMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf1ede3,
+    roughness: 0.46,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.55
   });
 }
 
@@ -346,13 +360,13 @@ function addBox(width, height, depth, x, y, z, material, options = {}) {
   return mesh;
 }
 
-function addLocalBox(group, width, height, depth, x, y, z, material, wood = true) {
+function addLocalBox(group, width, height, depth, x, y, z, material, wood = true, castShadow = false) {
   const geometry = wood
     ? woodBoxGeometry(width, height, depth)
     : new THREE.BoxGeometry(width, height, depth);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.set(x, y, z);
-  mesh.castShadow = false;
+  mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
   group.add(mesh);
   return mesh;
@@ -493,26 +507,22 @@ function wallInfo(room, wall) {
   };
 }
 
-function roomSharesLine(other, info) {
+function roomLineOverlap(other, info) {
   if (info.axis === 'x') {
     const onLine =
       Math.abs(other.minZ - info.boundary) <= 1e-9 ||
       Math.abs(other.maxZ - info.boundary) <= 1e-9;
-    return (
-      onLine &&
-      other.minX < info.spanMax - 1e-9 &&
-      info.spanMin < other.maxX - 1e-9
-    );
+    const min = Math.max(info.spanMin, other.minX);
+    const max = Math.min(info.spanMax, other.maxX);
+    return onLine && max - min > 1e-9 ? [min, max] : null;
   }
 
   const onLine =
     Math.abs(other.minX - info.boundary) <= 1e-9 ||
     Math.abs(other.maxX - info.boundary) <= 1e-9;
-  return (
-    onLine &&
-    other.minZ < info.spanMax - 1e-9 &&
-    info.spanMin < other.maxZ - 1e-9
-  );
+  const min = Math.max(info.spanMin, other.minZ);
+  const max = Math.min(info.spanMax, other.maxZ);
+  return onLine && max - min > 1e-9 ? [min, max] : null;
 }
 
 function wallOpenings(room, info, museum) {
@@ -651,37 +661,304 @@ function buildRooms(museum) {
 
     for (const wall of ['north', 'south', 'west', 'east']) {
       const info = wallInfo(room, wall);
-      const sharedEarlier = museum.rooms
-        .slice(0, index)
-        .some((other) => roomSharesLine(other, info));
-      if (sharedEarlier) continue;
+      const earlierSpans = [];
 
-      const openings = wallOpenings(room, info, museum);
-      buildWallPieces(info, openings, room.height, damaskMaterialFor(room.walls));
+      for (let earlierIndex = 0; earlierIndex < index; earlierIndex += 1) {
+        const overlap = roomLineOverlap(museum.rooms[earlierIndex], info);
+        if (overlap) earlierSpans.push(overlap);
+      }
 
-      for (let otherIndex = index + 1; otherIndex < museum.rooms.length; otherIndex += 1) {
-        const other = museum.rooms[otherIndex];
-        if (!roomSharesLine(other, info)) continue;
+      const uncovered = uncoveredSpans(
+        [info.spanMin, info.spanMax],
+        earlierSpans
+      );
 
-        const overlapMin = info.axis === 'x'
-          ? Math.max(info.spanMin, other.minX)
-          : Math.max(info.spanMin, other.minZ);
-        const overlapMax = info.axis === 'x'
-          ? Math.min(info.spanMax, other.maxX)
-          : Math.min(info.spanMax, other.maxZ);
-        if (overlapMax - overlapMin <= 1e-6) continue;
-
-        const otherInfo = oppositeWallInfo(info, overlapMin, overlapMax);
-        const otherOpenings = wallOpenings(other, otherInfo, museum);
-        addWallDressings(
-          otherInfo,
-          otherOpenings,
-          other.height,
-          damaskMaterialFor(other.walls)
+      for (const [min, max] of uncovered) {
+        const spanInfo = { ...info, spanMin: min, spanMax: max };
+        const openings = wallOpenings(room, spanInfo, museum);
+        buildWallPieces(
+          spanInfo,
+          openings,
+          room.height,
+          damaskMaterialFor(room.walls)
         );
+
+        for (
+          let otherIndex = index + 1;
+          otherIndex < museum.rooms.length;
+          otherIndex += 1
+        ) {
+          const other = museum.rooms[otherIndex];
+          const overlap = roomLineOverlap(other, spanInfo);
+          if (!overlap) continue;
+
+          const otherInfo = oppositeWallInfo(spanInfo, overlap[0], overlap[1]);
+          const otherOpenings = wallOpenings(other, otherInfo, museum);
+          addWallDressings(
+            otherInfo,
+            otherOpenings,
+            other.height,
+            damaskMaterialFor(other.walls)
+          );
+        }
       }
     }
   }
+}
+
+function buildArchitraves(museum) {
+  for (const door of museum.doorways) {
+    const centre = (door.min + door.max) / 2;
+    const openingWidth = door.max - door.min;
+    const x = door.axis === 'x' ? centre : door.line;
+    const z = door.axis === 'x' ? door.line : centre;
+    const rotation = door.axis === 'x' ? 0 : -Math.PI / 2;
+    const group = addWallGroup(x, z, rotation);
+    const sideX = openingWidth / 2 + ARCHITRAVE_WIDTH / 2;
+    const beadHeight = ARCHITRAVE_WIDTH * 0.38;
+
+    for (const side of [-1, 1]) {
+      const baseZ = side * (HALF_WALL + 0.012);
+      const beadZ = side * (HALF_WALL + 0.042);
+
+      for (const direction of [-1, 1]) {
+        addLocalBox(
+          group,
+          ARCHITRAVE_WIDTH,
+          door.height,
+          ARCHITRAVE_DEPTH,
+          direction * sideX,
+          door.height / 2,
+          baseZ,
+          mahoganyUpright,
+          true,
+          true
+        );
+        addLocalBox(
+          group,
+          beadHeight,
+          door.height,
+          0.022,
+          direction * sideX,
+          door.height / 2,
+          beadZ,
+          mahoganyFlat,
+          true,
+          true
+        );
+      }
+
+      addLocalBox(
+        group,
+        openingWidth + ARCHITRAVE_WIDTH * 2,
+        ARCHITRAVE_WIDTH,
+        ARCHITRAVE_DEPTH,
+        0,
+        door.height + ARCHITRAVE_WIDTH / 2,
+        baseZ,
+        mahoganyUpright,
+        true,
+        true
+      );
+      addLocalBox(
+        group,
+        openingWidth + beadHeight * 2,
+        beadHeight,
+        0.022,
+        0,
+        door.height + beadHeight / 2,
+        beadZ,
+        mahoganyFlat,
+        true,
+        true
+      );
+    }
+  }
+}
+
+function turnedPostPoints(height, radius) {
+  return [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(radius, 0),
+    new THREE.Vector2(radius * 0.92, height * 0.05),
+    new THREE.Vector2(radius * 0.7, height * 0.16),
+    new THREE.Vector2(radius * 0.96, height * 0.3),
+    new THREE.Vector2(radius * 0.62, height * 0.46),
+    new THREE.Vector2(radius * 0.82, height * 0.6),
+    new THREE.Vector2(radius * 0.98, height * 0.74),
+    new THREE.Vector2(radius * 0.86, height * 0.86),
+    new THREE.Vector2(radius, height * 0.94),
+    new THREE.Vector2(radius * 0.9, height),
+    new THREE.Vector2(0, height)
+  ];
+}
+
+function urnPoints(height, radius) {
+  return [
+    new THREE.Vector2(0, 0),
+    new THREE.Vector2(radius * 0.9, 0),
+    new THREE.Vector2(radius * 0.72, height * 0.06),
+    new THREE.Vector2(radius * 0.58, height * 0.16),
+    new THREE.Vector2(radius * 0.82, height * 0.3),
+    new THREE.Vector2(radius, height * 0.46),
+    new THREE.Vector2(radius * 0.94, height * 0.58),
+    new THREE.Vector2(radius * 0.68, height * 0.72),
+    new THREE.Vector2(radius * 0.5, height * 0.84),
+    new THREE.Vector2(radius * 0.58, height * 0.92),
+    new THREE.Vector2(radius * 0.44, height * 0.98),
+    new THREE.Vector2(0, height)
+  ];
+}
+
+function addLatheMesh(points, material, x, y, z) {
+  const mesh = new THREE.Mesh(new THREE.LatheGeometry(points, 20), material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+function buildReling(object) {
+  const layout = relingLayout(object, RELING_POST_RADIUS);
+  const posts = layout.posts;
+  const profile = turnedPostPoints(object.height, RELING_POST_RADIUS);
+  const centreX = (posts[0].x + posts[1].x) / 2;
+  const centreZ = (posts[0].z + posts[1].z) / 2;
+
+  for (const post of posts) {
+    addLatheMesh(profile, mahoganyUpright, post.x, 0, post.z);
+  }
+
+  const railWidth = layout.axis === 'x' ? layout.railLength : 0.09;
+  const railDepth = layout.axis === 'x' ? 0.09 : layout.railLength;
+  addBox(
+    railWidth,
+    0.07,
+    railDepth,
+    centreX,
+    object.height - 0.035,
+    centreZ,
+    mahoganyUpright,
+    { wood: true, castShadow: true }
+  );
+}
+
+function buildSokkel(object) {
+  const width = object.maxX - object.minX;
+  const depth = object.maxZ - object.minZ;
+  const centreX = (object.minX + object.maxX) / 2;
+  const centreZ = (object.minZ + object.maxZ) / 2;
+  const bodyHeight = Math.max(0.08, object.height - 0.16);
+
+  addBox(
+    width,
+    0.08,
+    depth,
+    centreX,
+    0.04,
+    centreZ,
+    mahoganyUpright,
+    { wood: true, castShadow: true }
+  );
+  addBox(
+    Math.max(0.1, width - 0.05),
+    bodyHeight,
+    Math.max(0.1, depth - 0.05),
+    centreX,
+    0.08 + bodyHeight / 2,
+    centreZ,
+    mahoganyFlat,
+    { wood: true, castShadow: true }
+  );
+  addBox(
+    Math.max(0.1, width - 0.02),
+    0.08,
+    Math.max(0.1, depth - 0.02),
+    centreX,
+    object.height - 0.04,
+    centreZ,
+    mahoganyUpright,
+    { wood: true, castShadow: true }
+  );
+
+  const urnHeight = Math.min(0.55, Math.max(0.3, object.height * 0.42));
+  const urnRadius = Math.min(width, depth) * 0.23;
+  addLatheMesh(
+    urnPoints(urnHeight, urnRadius),
+    marbleMaterial,
+    centreX,
+    object.height,
+    centreZ
+  );
+}
+
+function buildBench(object) {
+  const width = object.maxX - object.minX;
+  const depth = object.maxZ - object.minZ;
+  const centreX = (object.minX + object.maxX) / 2;
+  const centreZ = (object.minZ + object.maxZ) / 2;
+  const seatHeight = Math.min(0.16, object.height * 0.38);
+  const legHeight = Math.max(0.08, object.height - seatHeight);
+  const legSize = Math.min(0.09, Math.min(width, depth) * 0.16);
+  const inset = Math.min(0.06, Math.min(width, depth) * 0.1);
+  const railHeight = Math.min(0.08, legHeight * 0.3);
+  const railY = legHeight - railHeight / 2;
+  const corners = [
+    [object.minX + inset, object.minZ + inset],
+    [object.minX + inset, object.maxZ - inset],
+    [object.maxX - inset, object.minZ + inset],
+    [object.maxX - inset, object.maxZ - inset]
+  ];
+
+  for (const [x, z] of corners) {
+    addBox(
+      legSize,
+      legHeight,
+      legSize,
+      x,
+      legHeight / 2,
+      z,
+      mahoganyUpright,
+      { wood: true, castShadow: true }
+    );
+  }
+
+  for (const z of [object.minZ + inset, object.maxZ - inset]) {
+    addBox(
+      width - inset * 2,
+      railHeight,
+      legSize * 0.8,
+      centreX,
+      railY,
+      z,
+      mahoganyUpright,
+      { wood: true, castShadow: true }
+    );
+  }
+  for (const x of [object.minX + inset, object.maxX - inset]) {
+    addBox(
+      legSize * 0.8,
+      railHeight,
+      depth - inset * 2,
+      x,
+      railY,
+      centreZ,
+      mahoganyUpright,
+      { wood: true, castShadow: true }
+    );
+  }
+
+  addBox(
+    width,
+    seatHeight,
+    depth,
+    centreX,
+    object.height - seatHeight / 2,
+    centreZ,
+    velvetMaterial,
+    { castShadow: true }
+  );
 }
 
 function buildPartition(object, width, depth, centreX, centreZ) {
@@ -755,23 +1032,13 @@ function buildObjects(museum) {
 
     if (object.type === 'tussenwand') {
       buildPartition(object, width, depth, centreX, centreZ);
-      continue;
+    } else if (object.type === 'reling') {
+      buildReling(object);
+    } else if (object.type === 'sokkel') {
+      buildSokkel(object);
+    } else if (object.type === 'bank') {
+      buildBench(object);
     }
-
-    let material = benchMaterial;
-    if (object.type === 'sokkel') material = corniceMaterial;
-    if (object.type === 'reling') material = mahoganyFlat;
-
-    addBox(
-      width,
-      object.height,
-      depth,
-      centreX,
-      object.height / 2,
-      centreZ,
-      material,
-      { castShadow: true }
-    );
   }
 }
 
@@ -1126,6 +1393,7 @@ function buildMuseum(museum) {
   buildEnvironment();
   setupMaterials();
   buildRooms(museum);
+  buildArchitraves(museum);
   buildObjects(museum);
   buildFeature(museum);
   buildArtworks(museum);
