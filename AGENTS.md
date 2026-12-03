@@ -13,12 +13,14 @@ A virtual museum for a children's rights project: one gallery hall in the browse
 - The only other allowed external URLs are Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`).
 - Files:
   - `index.html`: the page (dev entry). Loads Three.js, then `<script type="module" src="src/main.js">`.
-  - `src/layout.js`: pure data, no DOM, no THREE. Room size, walls, obstacles, artworks, start pose.
+  - `museum.json`: **all museum content** (rooms, doorways, objects, artworks, wall texts, start). Never hard-code content in `src/`; read it from the compiled world.
+  - `art/`: picture files referenced by `museum.json` (`image`); the build embeds them.
+  - `src/layout.js`: pure, no DOM, no THREE. Constants, `validateMuseum` and `compileMuseum` (from M-03 on).
   - `src/nav.js`: pure functions, no DOM, no THREE. Collision, path checks, angles, easing, viewpoints.
   - `src/paintings.js`: draws artworks, labels and wall texts on a 2D canvas (browser only).
   - `src/main.js`: Three.js scene, camera control, HUD. The only module that touches `THREE` or the DOM outside `paintings.js`.
   - `scripts/build.mjs`: makes `dist/index.html`, a single self-contained file (see the task).
-  - `test/*.test.js`: `node:test` tests for `layout.js` and `nav.js`.
+  - `test/*.test.js`: `node:test` tests for `layout.js`, `nav.js` and `museum.json`.
 
 ## Guides
 
