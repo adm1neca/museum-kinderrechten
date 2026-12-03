@@ -1,0 +1,32 @@
+# AGENTS.md
+
+Rules for coding agents working in this repository. Read this before the task.
+
+## What this is
+
+A virtual museum for a children's rights project: one gallery hall in the browser that you walk through to look at art. Every artwork belongs to one article of the UN Convention on the Rights of the Child. All visitor-facing text is **Dutch**. Code, comments and tests are English.
+
+## Stack and layout
+
+- Plain browser JavaScript as ES modules. **No npm dependencies, no bundler, no TypeScript.** Node is used only for tests and the build script, with built-in modules only (`node:test`, `node:assert/strict`, `node:fs`, `node:path`, `node:url`).
+- Three.js **r128**, loaded only as the UMD global `THREE` from `https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js`. No other Three.js files (no `OrbitControls`, `PointerLockControls` or examples/jsm), no other CDNs.
+- The only other allowed external URLs are Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`).
+- Files:
+  - `index.html`: the page (dev entry). Loads Three.js, then `<script type="module" src="src/main.js">`.
+  - `src/layout.js`: pure data, no DOM, no THREE. Room size, walls, obstacles, artworks, start pose.
+  - `src/nav.js`: pure functions, no DOM, no THREE. Collision, path checks, angles, easing, viewpoints.
+  - `src/paintings.js`: draws artworks, labels and wall texts on a 2D canvas (browser only).
+  - `src/main.js`: Three.js scene, camera control, HUD. The only module that touches `THREE` or the DOM outside `paintings.js`.
+  - `scripts/build.mjs`: makes `dist/index.html`, a single self-contained file (see the task).
+  - `test/*.test.js`: `node:test` tests for `layout.js` and `nav.js`.
+
+## Rules
+
+- The gate is `bash scripts/verify.sh`. A task is done only when it exits 0. Run it before you finish.
+- Do not change `scripts/verify.sh`, `AGENTS.md`, `package.json` or `factory/`. If the task seems to need that, stop and report.
+- Tests first: write the tests the task lists, see them fail, then write the code.
+- Units are metres. World axes: x east-west (long axis of the hall), y up, z north-south; north is −z. Floor at y = 0.
+- Camera yaw convention: yaw 0 looks toward −z; forward = (−sin yaw, 0, −cos yaw). Use rotation order `'YXZ'`.
+- No real children's names, photos or personal data. Artworks are clearly marked as example works (`Voorbeeldwerk`).
+- No `eval`, no `innerHTML` with interpolated data (build DOM with `textContent`), no network calls at runtime besides the allowed CDN and fonts.
+- Keep each change under about 600 changed lines. If the task needs more, do the listed parts and report what is left.

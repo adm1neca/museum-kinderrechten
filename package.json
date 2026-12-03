@@ -1,0 +1,11 @@
+{
+  "name": "museum-kinderrechten",
+  "private": true,
+  "type": "module",
+  "description": "Virtueel museum over kinderrechten: een zaal in de browser (Three.js) om doorheen te lopen en kunst te bekijken.",
+  "scripts": {
+    "test": "node --test test/",
+    "build": "node scripts/build.mjs",
+    "verify": "bash scripts/verify.sh"
+  }
+}
