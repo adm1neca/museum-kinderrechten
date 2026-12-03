@@ -20,6 +20,10 @@ A virtual museum for a children's rights project: one gallery hall in the browse
   - `scripts/build.mjs`: makes `dist/index.html`, a single self-contained file (see the task).
   - `test/*.test.js`: `node:test` tests for `layout.js` and `nav.js`.
 
+## Guides
+
+`docs/skills/` holds 3D technique guides (MIT, from MengTo/Skills). When a task names one, read it before writing code. They target newer Three.js; use the r128 equivalent of any API r128 lacks.
+
 ## Rules
 
 - The gate is `bash scripts/verify.sh`. A task is done only when it exits 0. Run it before you finish.
