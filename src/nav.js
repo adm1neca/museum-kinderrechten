@@ -67,9 +67,10 @@ export function closeViewFor(world, art, fovDeg) {
   const distance = (art.h + 0.5) / (2 * Math.tan(fov / 2));
   const x = art.x + art.nx * distance;
   const z = art.z + art.nz * distance;
-  const yaw = yawTo({ x, z }, { x: art.x, z: art.z });
+  const point = resolve(world, { x, z });
+  const yaw = yawTo(point, { x: art.x, z: art.z });
 
-  return { x, z, yaw, pitch: 0 };
+  return { x: point.x, z: point.z, yaw, pitch: 0 };
 }
 
 export function travelDuration(a, b) {
@@ -87,6 +88,137 @@ export function roomAt(world, p) {
     ) {
       return room.id;
     }
+  }
+
+  return null;
+}
+
+export function artworkInView(world, position, yaw, maxDistance = 3.5) {
+  const forwardX = -Math.sin(yaw);
+  const forwardZ = -Math.cos(yaw);
+  const minimumDot = Math.cos((45 * Math.PI) / 180);
+  let best = null;
+  let bestDistance = Infinity;
+
+  for (const art of world.artworks) {
+    const viewpoint = viewpointFor(world, art);
+    const distance = Math.hypot(viewpoint.x - position.x, viewpoint.z - position.z);
+    if (distance > maxDistance) continue;
+
+    const toArtX = art.x - position.x;
+    const toArtZ = art.z - position.z;
+    const length = Math.hypot(toArtX, toArtZ);
+    if (length < 1e-6) {
+      best = art;
+      bestDistance = distance;
+      continue;
+    }
+
+    const dot = (forwardX * toArtX + forwardZ * toArtZ) / length;
+    if (dot < minimumDot) continue;
+    if (distance < bestDistance) {
+      best = art;
+      bestDistance = distance;
+    }
+  }
+
+  return best;
+}
+
+export function nextArtworkId(world, currentId, step = 1) {
+  const ids = world.artworks.map((art) => art.id);
+  if (ids.length === 0) return null;
+
+  const index = ids.indexOf(currentId);
+  if (index < 0) return step < 0 ? ids[ids.length - 1] : ids[0];
+
+  return ids[(index + step + ids.length) % ids.length];
+}
+
+const DUTCH_COUNT_WORDS = [
+  'nul',
+  'één',
+  'twee',
+  'drie',
+  'vier',
+  'vijf',
+  'zes',
+  'zeven',
+  'acht',
+  'negen',
+  'tien',
+  'elf',
+  'twaalf',
+  'dertien',
+  'veertien',
+  'vijftien',
+  'zestien',
+  'zeventien',
+  'achttien',
+  'negentien',
+  'twintig'
+];
+
+export function dutchCountWord(count) {
+  if (Number.isInteger(count) && count >= 1 && count <= 20) {
+    return DUTCH_COUNT_WORDS[count];
+  }
+
+  return String(count);
+}
+
+export function welcomeSentence(world) {
+  const artCount = world.artworks.length;
+  const rooms = world.rooms.length > 1 ? 'zalen' : 'zaal';
+  const works = artCount === 1 ? 'werk' : 'werken';
+
+  return `Loop door de ${rooms} en bekijk ${dutchCountWord(artCount)} ${works} over de rechten van kinderen.`;
+}
+
+export function poseForRoom(world, roomId) {
+  const room = world.rooms.find((item) => item.id === roomId);
+  if (!room) return null;
+
+  const centre = resolve(world, {
+    x: (room.minX + room.maxX) / 2,
+    z: (room.minZ + room.maxZ) / 2
+  });
+  const artwork = world.artworks.find((art) => art.room === room.id);
+  const yaw = artwork
+    ? yawTo(centre, { x: artwork.x, z: artwork.z })
+    : 0;
+
+  return { x: centre.x, z: centre.z, yaw, pitch: 0 };
+}
+
+export function poseForLink(world, id) {
+  const art = world.artworks.find((item) => item.id === id);
+
+  if (art) {
+    const viewpoint = viewpointFor(world, art);
+    const point = resolve(world, viewpoint);
+    const from = { x: point.x, y: EYE_HEIGHT, z: point.z };
+    const to = { x: art.x, y: art.y, z: art.z };
+
+    return {
+      x: point.x,
+      z: point.z,
+      yaw: yawTo(point, { x: art.x, z: art.z }),
+      pitch: pitchTo(from, to)
+    };
+  }
+
+  return poseForRoom(world, id);
+}
+
+export function artworkIdFromObject(object) {
+  let node = object;
+
+  while (node) {
+    if (node.userData && node.userData.artworkId) {
+      return node.userData.artworkId;
+    }
+    node = node.parent;
   }
 
   return null;

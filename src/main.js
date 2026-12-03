@@ -1,6 +1,6 @@
 import { EYE_HEIGHT, FRAME_WIDTH, WALL_THICKNESS, compileMuseum, fitPicture, frameRingWidths, frameWidthFor, relingLayout, uncoveredSpans, validateMuseum } from './layout.js';
 import { createDamaskCanvases, createFrameOrnamentCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases, drawLabel, drawPainting, drawWallText } from './paintings.js';
-import { resolve } from './nav.js';
+import { angleDelta, artworkIdFromObject, artworkInView, closeViewFor, easeInOutSine, nextArtworkId, poseForLink, resolve, roomAt, segmentBlocked, travelDuration, welcomeSentence } from './nav.js';
 
 const WAINSCOT_HEIGHT = 1.0;
 const CORNICE_HEIGHT = 0.2;
@@ -45,9 +45,19 @@ const LOOK_SPEED = 0.0032;
 const MOVE_SPEED = 2.2;
 const TURN_SPEED = 1.8;
 const MAX_PITCH = 0.6;
+const CLICK_TOLERANCE = 6;
+const NAV_WALK = 'walk';
+const NAV_TRAVEL = 'travel';
+const NAV_INSPECT = 'inspect';
+const HELP_TEXT =
+  'Sleep om rond te kijken · W A S D of pijltjes om te lopen · klik op de vloer om erheen te lopen · klik op een werk om het te bekijken';
+const reducedMotionQuery = window.matchMedia
+  ? window.matchMedia('(prefers-reduced-motion: reduce)')
+  : { matches: false };
 
 const app = document.getElementById('app');
 const keys = new Set();
+const touchInput = new Set();
 
 let scene = null;
 let camera = null;
@@ -78,7 +88,22 @@ let dragging = false;
 let dragPointerId = null;
 let lastPointerX = 0;
 let lastPointerY = 0;
+let pointerDownX = 0;
+let pointerDownY = 0;
 let previousTime = 0;
+
+let navState = NAV_WALK;
+let transition = null;
+let inspectPose = null;
+let inspectOpener = null;
+let currentArtwork = null;
+let welcomeVisible = false;
+let hud = null;
+let artworkHitMeshes = [];
+let pickRaycaster = null;
+let pickPointer = null;
+let pickFloorPlane = null;
+let pickFloorPoint = null;
 
 function showMuseumErrors(errors) {
   const panel = document.createElement('div');
@@ -1389,6 +1414,20 @@ function buildArtworks(museum) {
     panel.receiveShadow = true;
     scene.add(panel);
 
+    const hitPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(art.w, art.h),
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0,
+        depthWrite: false
+      })
+    );
+    hitPlane.position.copy(panel.position);
+    hitPlane.rotation.copy(panel.rotation);
+    hitPlane.userData.artworkId = art.id;
+    scene.add(hitPlane);
+    artworkHitMeshes.push(hitPlane);
+
     const borderWidth = frameWidthFor(museum.feature, art.id);
     const gildedFrame = buildArtworkFrame(art, borderWidth);
     gildedFrame.rebuild(art.w, art.h);
@@ -1448,72 +1487,1005 @@ function buildLights(museum) {
   scene.add(keyLight.target);
 }
 
-function setupControls(museum) {
-  canvas = renderer.domElement;
-  yaw = museum.start.yaw;
-  pitch = museum.start.pitch;
+function injectHudStyles() {
+  if (document.getElementById('museum-hud-style')) return;
 
-  window.addEventListener('keydown', (event) => {
-    if (!CONTROL_KEYS.has(event.code)) return;
-    event.preventDefault();
-    keys.add(event.code);
+  const style = document.createElement('style');
+  style.id = 'museum-hud-style';
+  style.textContent = `
+    :root {
+      --page-bg: #e8e4dc;
+      --surface: #f7f3ea;
+      --surface-strong: #fffdf8;
+      --ink: #222a27;
+      --muted: #5c6862;
+      --line: rgba(34, 42, 39, 0.18);
+      --accent: #7d2e2b;
+      --accent-ink: #fff8ef;
+      --panel-shadow: rgba(24, 20, 16, 0.24);
+      --focus: #1f5fbf;
+      --scrim: rgba(20, 17, 14, 0.62);
+      --fade: #1b1510;
+      --tag-bg: #7d2e2b;
+      --tag-ink: #fff8ef;
+      --button-bg: #ede7db;
+      --button-hover: #e3dccd;
+      --current-bg: #7d2e2b;
+      --current-ink: #fff8ef;
+      --help-bg: rgba(28, 32, 33, 0.78);
+      --help-ink: #f8f5ee;
+      --touch-bg: rgba(247, 243, 234, 0.94);
+      --touch-ink: #222a27;
+      --welcome-bg: rgba(255, 253, 248, 0.97);
+      --transparent: transparent;
+      --font-heading: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --font-body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --page-bg: #0e1211;
+        --surface: #1b2320;
+        --surface-strong: #24302b;
+        --ink: #f4efe5;
+        --muted: #b8c4bd;
+        --line: rgba(244, 239, 229, 0.18);
+        --accent: #e2a06f;
+        --accent-ink: #201512;
+        --panel-shadow: rgba(0, 0, 0, 0.5);
+        --focus: #9cc4ff;
+        --scrim: rgba(0, 0, 0, 0.72);
+        --fade: #1b1510;
+        --tag-bg: #e2a06f;
+        --tag-ink: #201512;
+        --button-bg: #2a3631;
+        --button-hover: #34433c;
+        --current-bg: #e2a06f;
+        --current-ink: #201512;
+        --help-bg: rgba(10, 12, 11, 0.82);
+        --help-ink: #f4efe5;
+        --touch-bg: rgba(27, 35, 32, 0.94);
+        --touch-ink: #f4efe5;
+        --welcome-bg: rgba(27, 35, 32, 0.97);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --page-bg: #0e1211;
+      --surface: #1b2320;
+      --surface-strong: #24302b;
+      --ink: #f4efe5;
+      --muted: #b8c4bd;
+      --line: rgba(244, 239, 229, 0.18);
+      --accent: #e2a06f;
+      --accent-ink: #201512;
+      --panel-shadow: rgba(0, 0, 0, 0.5);
+      --focus: #9cc4ff;
+      --scrim: rgba(0, 0, 0, 0.72);
+      --fade: #1b1510;
+      --tag-bg: #e2a06f;
+      --tag-ink: #201512;
+      --button-bg: #2a3631;
+      --button-hover: #34433c;
+      --current-bg: #e2a06f;
+      --current-ink: #201512;
+      --help-bg: rgba(10, 12, 11, 0.82);
+      --help-ink: #f4efe5;
+      --touch-bg: rgba(27, 35, 32, 0.94);
+      --touch-ink: #f4efe5;
+      --welcome-bg: rgba(27, 35, 32, 0.97);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      background: var(--page-bg);
+      color: var(--ink);
+      font-family: var(--font-body);
+      overflow: hidden;
+    }
+
+    .museum-hud [hidden] { display: none !important; }
+
+    :focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    #hud-head {
+      position: fixed;
+      top: 18px;
+      left: 18px;
+      z-index: 20;
+      max-width: calc(100vw - 380px);
+      padding: 10px 14px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: 0 10px 30px var(--panel-shadow);
+      pointer-events: none;
+    }
+
+    .museum-title {
+      margin: 0;
+      font-family: var(--font-heading);
+      font-size: clamp(20px, 2.5vw, 30px);
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+    }
+
+    .museum-tag {
+      display: inline-block;
+      margin-top: 7px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--tag-bg);
+      color: var(--tag-ink);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .works-panel {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 22;
+      display: flex;
+      flex-direction: column;
+      width: min(320px, calc(100vw - 36px));
+      max-height: calc(100vh - 36px);
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--surface);
+      box-shadow: 0 14px 40px var(--panel-shadow);
+      overscroll-behavior: contain;
+    }
+
+    .works-panel h2 {
+      margin: 0 0 10px;
+      font-family: var(--font-heading);
+      font-size: 19px;
+    }
+
+    .works-body {
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-right: 2px;
+    }
+
+    .works-room + .works-room { margin-top: 10px; }
+
+    .works-room h3 {
+      margin: 0 0 5px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .work-button {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      width: 100%;
+      margin: 0 0 4px;
+      padding: 8px 10px;
+      border: 1px solid var(--transparent);
+      border-radius: 10px;
+      background: var(--transparent);
+      color: var(--ink);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .work-button:hover { background: var(--button-hover); }
+
+    .work-button[aria-current="true"] {
+      background: var(--current-bg);
+      color: var(--current-ink);
+    }
+
+    .work-button[aria-current="true"] .work-meta {
+      color: var(--current-ink);
+      opacity: 0.82;
+    }
+
+    .work-title { font-weight: 700; line-height: 1.25; }
+
+    .work-meta { color: var(--muted); font-size: 12px; line-height: 1.3; }
+
+    .works-nav {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+    }
+
+    .hud-button {
+      min-height: 38px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--button-bg);
+      color: var(--ink);
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .hud-button:hover { background: var(--button-hover); }
+
+    .works-nav .hud-button { flex: 1; }
+
+    .works-toggle,
+    .works-close {
+      display: none;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface-strong);
+      color: var(--ink);
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .works-toggle {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      z-index: 40;
+      min-width: 92px;
+      min-height: 44px;
+      padding: 8px 16px;
+      box-shadow: 0 8px 24px var(--panel-shadow);
+    }
+
+    .info-card {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 30;
+      width: min(360px, calc(100vw - 36px));
+      max-height: calc(100vh - 36px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--surface-strong);
+      box-shadow: 0 18px 48px var(--panel-shadow);
+    }
+
+    .info-card h2 {
+      margin: 0 0 4px;
+      font-family: var(--font-heading);
+      font-size: 24px;
+      line-height: 1.15;
+    }
+
+    .info-meta { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+
+    .info-text { margin: 0 0 12px; font-size: 15px; line-height: 1.45; }
+
+    .info-note {
+      margin: 0 0 14px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--button-bg);
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+
+    .info-card .hud-button { width: 100%; }
+
+    .welcome-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: grid;
+      place-items: center;
+      padding: 18px;
+      background: var(--scrim);
+    }
+
+    .welcome-card {
+      width: min(520px, 100%);
+      max-height: calc(100vh - 36px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--welcome-bg);
+      box-shadow: 0 24px 70px var(--panel-shadow);
+      text-align: center;
+    }
+
+    .welcome-card h2 {
+      margin: 0 0 10px;
+      font-family: var(--font-heading);
+      font-size: clamp(28px, 6vw, 40px);
+      line-height: 1.05;
+    }
+
+    .welcome-card p { margin: 0 0 10px; line-height: 1.45; }
+    .welcome-controls { color: var(--muted); font-size: 13px; }
+    .welcome-card .hud-button {
+      margin-top: 8px;
+      padding: 12px 22px;
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .touch-controls {
+      position: fixed;
+      left: 12px;
+      bottom: 12px;
+      z-index: 26;
+      display: none;
+      flex-direction: row;
+      gap: 8px;
+    }
+
+    .touch-button {
+      width: 54px;
+      height: 54px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--touch-bg);
+      color: var(--touch-ink);
+      font: inherit;
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1;
+      touch-action: none;
+      user-select: none;
+      cursor: pointer;
+    }
+
+    .touch-button:active { background: var(--button-hover); }
+
+    #help {
+      position: fixed;
+      left: 18px;
+      bottom: 16px;
+      z-index: 18;
+      max-width: calc(100vw - 400px);
+      transform: none;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--help-bg);
+      color: var(--help-ink);
+      font-size: 13px;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .museum-fade {
+      position: fixed;
+      inset: 0;
+      z-index: 45;
+      background: var(--fade);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    @media (max-width: 699px) {
+      #hud-head {
+        top: 12px;
+        left: 12px;
+        max-width: calc(100vw - 24px);
+      }
+
+      #help { display: none; }
+
+      .works-panel {
+        top: auto;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        display: none;
+        width: auto;
+        max-height: 72vh;
+        padding: 16px 16px 64px;
+        border-radius: 18px 18px 0 0;
+      }
+
+      .works-panel.open { display: flex; }
+
+      .works-toggle { display: block; }
+
+      .works-close {
+        display: inline-block;
+        align-self: flex-start;
+        margin-bottom: 10px;
+        padding: 6px 12px;
+      }
+
+      .info-card {
+        left: 12px;
+        right: 12px;
+        bottom: 16px;
+        width: auto;
+        max-height: 60vh;
+      }
+    }
+
+    @media (pointer: coarse) {
+      .touch-controls { display: flex; }
+      .info-card { bottom: 92px; }
+      #help { display: none; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function hudElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function setupHud(museum) {
+  injectHudStyles();
+
+  const oldHelp = document.getElementById('help');
+  if (oldHelp) oldHelp.remove();
+
+  const root = hudElement('div', 'museum-hud');
+  document.body.appendChild(root);
+
+  const head = hudElement('header');
+  head.id = 'hud-head';
+  const title = hudElement('h1', 'museum-title', museum.title || 'Museum Kinderrechten');
+  const tag = hudElement('span', 'museum-tag', 'Voorbeeldtentoonstelling');
+  head.append(title, tag);
+  root.appendChild(head);
+
+  const worksPanel = hudElement('aside', 'works-panel');
+  worksPanel.id = 'works-panel';
+  worksPanel.setAttribute('aria-label', 'Werken');
+  const worksHeading = hudElement('h2', null, 'Werken');
+  const worksClose = hudElement('button', 'works-close', 'Sluiten');
+  worksClose.type = 'button';
+  worksClose.setAttribute('aria-label', 'Werken sluiten');
+  const worksBody = hudElement('div', 'works-body');
+  const workButtons = new Map();
+
+  for (const room of museum.rooms) {
+    const roomArtworks = museum.artworks.filter((art) => art.room === room.id);
+    if (roomArtworks.length === 0) continue;
+
+    const group = hudElement('div', 'works-room');
+    const heading = hudElement('h3', null, room.name);
+    group.appendChild(heading);
+
+    for (const art of roomArtworks) {
+      const button = hudElement('button', 'work-button');
+      button.type = 'button';
+      button.dataset.artworkId = art.id;
+      const workTitle = hudElement('span', 'work-title', art.title);
+      const workMeta = hudElement('span', 'work-meta', `Artikel ${art.article}`);
+      button.append(workTitle, workMeta);
+      button.addEventListener('click', () => chooseArtwork(art, button, true));
+      group.appendChild(button);
+      workButtons.set(art.id, button);
+    }
+
+    worksBody.appendChild(group);
+  }
+
+  const worksNav = hudElement('div', 'works-nav');
+  const previousButton = hudElement('button', 'hud-button', 'Vorige');
+  previousButton.type = 'button';
+  const nextButton = hudElement('button', 'hud-button', 'Volgende');
+  nextButton.type = 'button';
+  previousButton.addEventListener('click', () => moveArtwork(-1, previousButton));
+  nextButton.addEventListener('click', () => moveArtwork(1, nextButton));
+  worksNav.append(previousButton, nextButton);
+  worksPanel.append(worksHeading, worksClose, worksBody, worksNav);
+  root.appendChild(worksPanel);
+
+  const worksToggle = hudElement('button', 'works-toggle', 'Werken');
+  worksToggle.type = 'button';
+  worksToggle.setAttribute('aria-expanded', 'false');
+  worksToggle.setAttribute('aria-controls', 'works-panel');
+  root.appendChild(worksToggle);
+
+  function setWorksOpen(open) {
+    worksPanel.classList.toggle('open', open);
+    worksToggle.setAttribute('aria-expanded', String(open));
+    worksToggle.textContent = open ? 'Sluiten' : 'Werken';
+  }
+
+  worksToggle.addEventListener('click', () => {
+    setWorksOpen(!worksPanel.classList.contains('open'));
   });
+  worksClose.addEventListener('click', () => setWorksOpen(false));
 
-  window.addEventListener('keyup', (event) => {
-    if (!CONTROL_KEYS.has(event.code)) return;
-    event.preventDefault();
-    keys.delete(event.code);
-  });
+  const infoCard = hudElement('section', 'info-card');
+  infoCard.hidden = true;
+  infoCard.setAttribute('aria-live', 'polite');
+  const infoTitle = hudElement('h2', null, '');
+  infoTitle.id = 'info-title';
+  infoCard.setAttribute('aria-labelledby', 'info-title');
+  const infoMeta = hudElement('p', 'info-meta', '');
+  const infoText = hudElement('p', 'info-text', '');
+  const infoNote = hudElement(
+    'p',
+    'info-note',
+    'Voorbeeldwerk · dit is een voorbeeldtentoonstelling.'
+  );
+  const infoBack = hudElement('button', 'hud-button', 'Terug naar de zaal');
+  infoBack.type = 'button';
+  infoBack.addEventListener('click', exitInspect);
+  infoCard.append(infoTitle, infoMeta, infoText, infoNote, infoBack);
+  root.appendChild(infoCard);
 
-  window.addEventListener('blur', () => {
+  const welcomeOverlay = hudElement('div', 'welcome-overlay');
+  welcomeOverlay.hidden = true;
+  welcomeOverlay.setAttribute('role', 'dialog');
+  welcomeOverlay.setAttribute('aria-modal', 'true');
+  const welcomeCard = hudElement('div', 'welcome-card');
+  const welcomeTitle = hudElement('h2', null, museum.title || 'Museum Kinderrechten');
+  welcomeTitle.id = 'welcome-title';
+  welcomeOverlay.setAttribute('aria-labelledby', 'welcome-title');
+  const welcomeSentenceText = hudElement('p', null, welcomeSentence(museum));
+  const welcomeControls = hudElement(
+    'p',
+    'welcome-controls',
+    'Sleep om rond te kijken · W A S D of pijltjes om te lopen'
+  );
+  const welcomeHint = hudElement(
+    'p',
+    'welcome-controls',
+    'Klik op de vloer om erheen te lopen · klik op een werk om het te bekijken'
+  );
+  const welcomeEnter = hudElement('button', 'hud-button', 'Naar binnen');
+  welcomeEnter.type = 'button';
+  welcomeEnter.addEventListener('click', () => setWelcomeVisible(false));
+  welcomeCard.append(
+    welcomeTitle,
+    welcomeSentenceText,
+    welcomeControls,
+    welcomeHint,
+    welcomeEnter
+  );
+  welcomeOverlay.appendChild(welcomeCard);
+  root.appendChild(welcomeOverlay);
+
+  const touchControls = hudElement('div', 'touch-controls');
+  touchControls.setAttribute('aria-label', 'Aanraakbesturing');
+
+  function addTouchButton(action, label, glyph) {
+    const button = hudElement('button', 'touch-button', glyph);
+    button.type = 'button';
+    button.setAttribute('aria-label', label);
+    const release = () => touchInput.delete(action);
+    button.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      touchInput.add(action);
+      if (typeof button.setPointerCapture === 'function') {
+        button.setPointerCapture(event.pointerId);
+      }
+    });
+    button.addEventListener('pointerup', release);
+    button.addEventListener('pointercancel', release);
+    button.addEventListener('lostpointercapture', release);
+    touchControls.appendChild(button);
+  }
+
+  addTouchButton('forward', 'Vooruit', '↑');
+  addTouchButton('backward', 'Achteruit', '↓');
+  addTouchButton('turn-left', 'Links draaien', '←');
+  addTouchButton('turn-right', 'Rechts draaien', '→');
+  root.appendChild(touchControls);
+
+  const help = hudElement('div', null, HELP_TEXT);
+  help.id = 'help';
+  root.appendChild(help);
+
+  const fade = hudElement('div', 'museum-fade');
+  fade.setAttribute('aria-hidden', 'true');
+  root.appendChild(fade);
+
+  hud = {
+    head,
+    worksPanel,
+    worksToggle,
+    worksClose,
+    workButtons,
+    previousButton,
+    nextButton,
+    infoCard,
+    infoTitle,
+    infoMeta,
+    infoText,
+    infoBack,
+    welcomeOverlay,
+    welcomeEnter,
+    touchControls,
+    fade,
+    setWorksOpen,
+    lastCurrent: undefined
+  };
+}
+
+function setWelcomeVisible(visible) {
+  if (!hud) return;
+
+  const wasVisible = welcomeVisible;
+  const hadFocus = hud.welcomeOverlay.contains(document.activeElement);
+  welcomeVisible = visible;
+  hud.welcomeOverlay.hidden = !visible;
+
+  if (visible) {
     keys.clear();
+    touchInput.clear();
+    hud.welcomeEnter.focus();
+  } else if (wasVisible && hadFocus && canvas) {
+    canvas.focus();
+  }
+}
+
+function showInfoCard(art) {
+  if (!hud) return;
+
+  hud.infoTitle.textContent = art.title;
+  hud.infoMeta.textContent = `Artikel ${art.article} · ${art.articleName}`;
+  hud.infoText.textContent = art.text;
+  hud.infoCard.hidden = false;
+  if (hud.setWorksOpen) hud.setWorksOpen(false);
+  if (hud.worksToggle) hud.worksToggle.hidden = true;
+  hud.infoBack.focus();
+}
+
+function hideInfoCard() {
+  if (!hud) return;
+
+  const wasOpen = !hud.infoCard.hidden;
+  hud.infoCard.hidden = true;
+  if (hud.worksToggle) hud.worksToggle.hidden = false;
+
+  if (wasOpen && inspectOpener && typeof inspectOpener.focus === 'function') {
+    inspectOpener.focus();
+  }
+}
+
+function updateCurrentArtwork() {
+  if (!hud || !activeWorld || !camera) return;
+
+  const art =
+    navState === NAV_INSPECT && currentArtwork
+      ? currentArtwork
+      : artworkInView(activeWorld, camera.position, yaw);
+  const id = art ? art.id : null;
+  if (id === hud.lastCurrent) return;
+
+  hud.lastCurrent = id;
+  for (const [artworkId, button] of hud.workButtons) {
+    if (artworkId === id) {
+      button.setAttribute('aria-current', 'true');
+    } else {
+      button.removeAttribute('aria-current');
+    }
+  }
+}
+
+function setArtworkHash(id) {
+  try {
+    history.replaceState(null, '', `#${encodeURIComponent(id)}`);
+  } catch (error) {
+    // A file URL may refuse history updates; navigation still works.
+  }
+}
+
+function readHashId() {
+  const raw = window.location.hash.replace(/^#/, '');
+  if (!raw) return null;
+
+  try {
+    return decodeURIComponent(raw);
+  } catch (error) {
+    return raw;
+  }
+}
+
+function writeCameraRotation() {
+  camera.rotation.y = yaw;
+  camera.rotation.x = pitch;
+  camera.rotation.z = 0;
+}
+
+function currentCameraPose() {
+  return {
+    x: camera.position.x,
+    z: camera.position.z,
+    yaw,
+    pitch
+  };
+}
+
+function applyCameraPose(pose) {
+  camera.position.x = pose.x;
+  camera.position.y = EYE_HEIGHT;
+  camera.position.z = pose.z;
+  yaw = pose.yaw === undefined ? yaw : pose.yaw;
+  pitch = pose.pitch === undefined ? pitch : pose.pitch;
+  writeCameraRotation();
+}
+
+function setFadeOpacity(value) {
+  if (hud && hud.fade) hud.fade.style.opacity = String(value);
+}
+
+function finishTravel() {
+  const done = transition ? transition.onDone : null;
+  transition = null;
+  setFadeOpacity(0);
+  navState = NAV_WALK;
+  if (done) done();
+}
+
+function startTravel(destination, onDone) {
+  if (!camera) return;
+
+  const from = currentCameraPose();
+  const to = {
+    x: destination.x,
+    z: destination.z,
+    yaw: destination.yaw === undefined ? yaw : destination.yaw,
+    pitch: destination.pitch === undefined ? pitch : destination.pitch
+  };
+
+  if (reducedMotionQuery.matches) {
+    transition = null;
+    navState = NAV_WALK;
+    applyCameraPose(to);
+    setFadeOpacity(0);
+    if (onDone) onDone();
+    return;
+  }
+
+  const cut =
+    roomAt(activeWorld, from) !== roomAt(activeWorld, to) ||
+    segmentBlocked(activeWorld, from, to);
+  const duration = cut ? 0.5 : travelDuration(from, to);
+  transition = {
+    from,
+    to,
+    elapsed: 0,
+    duration,
+    cut,
+    moved: false,
+    onDone
+  };
+  navState = NAV_TRAVEL;
+  setFadeOpacity(0);
+}
+
+function updateTravel(dt) {
+  if (!transition) {
+    navState = NAV_WALK;
+    return;
+  }
+
+  transition.elapsed += dt;
+  const from = transition.from;
+  const to = transition.to;
+  const duration = transition.duration;
+
+  if (transition.cut) {
+    const half = duration / 2;
+
+    if (transition.elapsed < half) {
+      setFadeOpacity(Math.min(1, transition.elapsed / Math.max(half, 0.001)));
+      applyCameraPose(from);
+      return;
+    }
+
+    if (!transition.moved) {
+      applyCameraPose(to);
+      transition.moved = true;
+    }
+
+    const fadeIn = (transition.elapsed - half) / Math.max(half, 0.001);
+    setFadeOpacity(Math.max(0, 1 - fadeIn));
+
+    if (transition.elapsed >= duration) finishTravel();
+    return;
+  }
+
+  const t = Math.min(1, transition.elapsed / Math.max(duration, 0.001));
+  const eased = easeInOutSine(t);
+  camera.position.x = from.x + (to.x - from.x) * eased;
+  camera.position.z = from.z + (to.z - from.z) * eased;
+  camera.position.y = EYE_HEIGHT;
+  yaw = from.yaw + angleDelta(from.yaw, to.yaw) * eased;
+  pitch = from.pitch + (to.pitch - from.pitch) * eased;
+  writeCameraRotation();
+
+  if (t >= 1) finishTravel();
+}
+
+function chooseArtwork(art, opener, updateHash = false) {
+  if (!art || !activeWorld || !camera) return;
+
+  if (updateHash) setArtworkHash(art.id);
+
+  if (navState === NAV_INSPECT && currentArtwork && currentArtwork.id === art.id) {
+    showInfoCard(art);
+    return;
+  }
+
+  hideInfoCard();
+  currentArtwork = null;
+  inspectPose = null;
+
+  const viewpoint = poseForLink(activeWorld, art.id);
+  const distance = Math.hypot(
+    camera.position.x - viewpoint.x,
+    camera.position.z - viewpoint.z
+  );
+
+  const beginInspect = () => {
+    inspectPose = { ...viewpoint };
+    inspectOpener = opener || inspectOpener;
+    currentArtwork = art;
+    const closeView = closeViewFor(activeWorld, art, 60);
+
+    startTravel(closeView, () => {
+      navState = NAV_INSPECT;
+      showInfoCard(art);
+    });
+  };
+
+  if (distance < 0.3) {
+    beginInspect();
+  } else {
+    startTravel(viewpoint, beginInspect);
+  }
+}
+
+function exitInspect() {
+  if (!inspectPose || !camera) return;
+
+  const target = inspectPose;
+  const opener = inspectOpener;
+  inspectPose = null;
+  currentArtwork = null;
+  hideInfoCard();
+
+  startTravel(target, () => {
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  });
+  inspectOpener = null;
+}
+
+function moveArtwork(step, opener) {
+  if (!activeWorld) return;
+
+  const currentId =
+    (currentArtwork && currentArtwork.id) ||
+    (hud && hud.lastCurrent) ||
+    null;
+  const id = nextArtworkId(activeWorld, currentId, step);
+  const art = activeWorld.artworks.find((item) => item.id === id);
+  if (art) chooseArtwork(art, opener, true);
+}
+
+function travelToLink(id) {
+  if (!activeWorld) return false;
+
+  const pose = poseForLink(activeWorld, id);
+  if (!pose) return false;
+
+  setWelcomeVisible(false);
+  hideInfoCard();
+  currentArtwork = null;
+  inspectPose = null;
+  inspectOpener = null;
+  startTravel(pose, () => {
+    navState = NAV_WALK;
   });
 
-  canvas.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    dragging = true;
-    dragPointerId = event.pointerId;
-    lastPointerX = event.clientX;
-    lastPointerY = event.clientY;
-    canvas.setPointerCapture(event.pointerId);
-  });
+  return true;
+}
 
-  canvas.addEventListener('pointermove', (event) => {
-    if (!dragging || event.pointerId !== dragPointerId) return;
+function handleCanvasClick(event) {
+  if (!canvas || !camera || !activeWorld || welcomeVisible) return;
 
-    const dx = event.clientX - lastPointerX;
-    const dy = event.clientY - lastPointerY;
-    lastPointerX = event.clientX;
-    lastPointerY = event.clientY;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
 
-    yaw -= dx * LOOK_SPEED;
-    pitch -= dy * LOOK_SPEED;
-    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
-  });
+  if (!pickRaycaster) pickRaycaster = new THREE.Raycaster();
+  if (!pickPointer) pickPointer = new THREE.Vector2();
 
-  function endDrag(event) {
-    if (!dragging || event.pointerId !== dragPointerId) return;
+  pickPointer.set(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1
+  );
+  pickRaycaster.setFromCamera(pickPointer, camera);
 
-    dragging = false;
-    dragPointerId = null;
-    if (canvas.hasPointerCapture(event.pointerId)) {
-      canvas.releasePointerCapture(event.pointerId);
+  const hits = pickRaycaster.intersectObjects(artworkHitMeshes, false);
+  if (hits.length > 0) {
+    const id = artworkIdFromObject(hits[0].object);
+    const art = activeWorld.artworks.find((item) => item.id === id);
+    if (art) {
+      if (navState === NAV_INSPECT && currentArtwork && currentArtwork.id === art.id) {
+        return;
+      }
+      chooseArtwork(art, canvas, true);
+      return;
     }
   }
 
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
-  canvas.addEventListener('lostpointercapture', (event) => {
-    if (event.pointerId === dragPointerId) {
-      dragging = false;
-      dragPointerId = null;
-    }
+  if (navState === NAV_INSPECT) {
+    exitInspect();
+    return;
+  }
+
+  if (!pickFloorPlane) {
+    pickFloorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    pickFloorPoint = new THREE.Vector3();
+  }
+
+  if (pickRaycaster.ray.intersectPlane(pickFloorPlane, pickFloorPoint)) {
+    const point = resolve(activeWorld, {
+      x: pickFloorPoint.x,
+      z: pickFloorPoint.z
+    });
+    startTravel({ x: point.x, z: point.z, yaw, pitch });
+  }
+}
+
+function setupNavigation(museum) {
+  const id = readHashId();
+  const pose = id ? poseForLink(museum, id) : null;
+
+  if (pose) {
+    navState = NAV_WALK;
+    transition = null;
+    applyCameraPose(pose);
+    setWelcomeVisible(false);
+  } else {
+    setWelcomeVisible(true);
+  }
+
+  window.addEventListener('hashchange', () => {
+    const nextId = readHashId();
+    if (nextId) travelToLink(nextId);
   });
 }
 
-function update(dt) {
+function updateWalk(dt) {
+  if (!camera) return;
+
+  if (welcomeVisible) {
+    camera.position.y = EYE_HEIGHT;
+    writeCameraRotation();
+    return;
+  }
+
   const turn =
-    (keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0);
+    (keys.has('ArrowLeft') ? 1 : 0) -
+    (keys.has('ArrowRight') ? 1 : 0) +
+    (touchInput.has('turn-left') ? 1 : 0) -
+    (touchInput.has('turn-right') ? 1 : 0);
+
   if (turn !== 0) {
     yaw += turn * TURN_SPEED * dt;
     yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
@@ -1521,7 +2493,9 @@ function update(dt) {
 
   const forward =
     (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
-    (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) +
+    (touchInput.has('forward') ? 1 : 0) -
+    (touchInput.has('backward') ? 1 : 0);
   const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
 
   if (forward !== 0 || strafe !== 0) {
@@ -1547,9 +2521,109 @@ function update(dt) {
   }
 
   camera.position.y = EYE_HEIGHT;
-  camera.rotation.y = yaw;
-  camera.rotation.x = pitch;
-  camera.rotation.z = 0;
+  writeCameraRotation();
+}
+
+function updateInspect() {
+  if (!camera) return;
+  camera.position.y = EYE_HEIGHT;
+  writeCameraRotation();
+}
+
+function setupControls(museum) {
+  canvas = renderer.domElement;
+  canvas.tabIndex = 0;
+  yaw = museum.start.yaw;
+  pitch = museum.start.pitch;
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && inspectPose) {
+      event.preventDefault();
+      exitInspect();
+      return;
+    }
+
+    if (!CONTROL_KEYS.has(event.code)) return;
+    event.preventDefault();
+    keys.add(event.code);
+  });
+
+  window.addEventListener('keyup', (event) => {
+    if (!CONTROL_KEYS.has(event.code)) return;
+    event.preventDefault();
+    keys.delete(event.code);
+  });
+
+  window.addEventListener('blur', () => {
+    keys.clear();
+    touchInput.clear();
+  });
+
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    dragging = true;
+    dragPointerId = event.pointerId;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    pointerDownX = event.clientX;
+    pointerDownY = event.clientY;
+    canvas.setPointerCapture(event.pointerId);
+  });
+
+  canvas.addEventListener('pointermove', (event) => {
+    if (!dragging || event.pointerId !== dragPointerId) return;
+
+    const dx = event.clientX - lastPointerX;
+    const dy = event.clientY - lastPointerY;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+
+    if (navState !== NAV_WALK || welcomeVisible) return;
+
+    yaw -= dx * LOOK_SPEED;
+    pitch -= dy * LOOK_SPEED;
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
+  });
+
+  function endDrag(event) {
+    if (!dragging || event.pointerId !== dragPointerId) return;
+
+    dragging = false;
+    dragPointerId = null;
+    if (canvas.hasPointerCapture(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  canvas.addEventListener('pointerup', (event) => {
+    if (dragging && event.pointerId === dragPointerId) {
+      const distance = Math.hypot(
+        event.clientX - pointerDownX,
+        event.clientY - pointerDownY
+      );
+      if (distance <= CLICK_TOLERANCE) handleCanvasClick(event);
+    }
+    endDrag(event);
+  });
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('lostpointercapture', (event) => {
+    if (event.pointerId === dragPointerId) {
+      dragging = false;
+      dragPointerId = null;
+    }
+  });
+}
+
+function update(dt) {
+  if (navState === NAV_TRAVEL) {
+    updateTravel(dt);
+  } else if (navState === NAV_INSPECT) {
+    updateInspect();
+  } else {
+    updateWalk(dt);
+  }
+
+  updateCurrentArtwork();
 }
 
 function resize() {
@@ -1607,6 +2681,8 @@ function buildMuseum(museum) {
   maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   damaskMaterials = new Map();
 
+  artworkHitMeshes = [];
+
   buildEnvironment();
   setupMaterials();
   buildRooms(museum);
@@ -1621,6 +2697,8 @@ function buildMuseum(museum) {
   renderer.shadowMap.needsUpdate = true;
 
   setupControls(museum);
+  setupHud(museum);
+  setupNavigation(museum);
   window.addEventListener('resize', resize);
 
   previousTime = performance.now();
