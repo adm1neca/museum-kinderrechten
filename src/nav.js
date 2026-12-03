@@ -1,6 +1,6 @@
 // Pure navigation helpers.
 
-import { EYE_HEIGHT, OBSTACLES, PLAYER_RADIUS, ROOM, VIEW_DISTANCE } from './layout.js';
+import { EYE_HEIGHT, OBSTACLES, PLAYER_RADIUS, ROOM, VIEW_DISTANCE, isWorldPointFree, resolveWorldPoint } from './layout.js';
 
 export function resolve(p, radius = PLAYER_RADIUS) {
   const insetX = ROOM.wallThickness / 2 + radius;
@@ -122,4 +122,66 @@ export function closeViewFor(art, fovDeg) {
 export function travelDuration(a, b) {
   const distance = Math.hypot(b.x - a.x, b.z - a.z);
   return Math.min(3.5, Math.max(0.6, distance / 2.0));
+}
+
+// ---- World-based navigation (M-03) ----
+
+export function resolveW(world, p, radius = PLAYER_RADIUS) {
+  return resolveWorldPoint(world, p, radius);
+}
+
+export function isFreeW(world, p, radius = PLAYER_RADIUS) {
+  return isWorldPointFree(world, p, radius);
+}
+
+export function segmentBlockedW(world, a, b, radius = PLAYER_RADIUS) {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const distance = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(distance / 0.1));
+
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const point = { x: a.x + dx * t, z: a.z + dz * t };
+    if (!isFreeW(world, point, radius)) return true;
+  }
+
+  return false;
+}
+
+export function viewpointForW(world, art, distance = VIEW_DISTANCE) {
+  const x = art.x + art.nx * distance;
+  const z = art.z + art.nz * distance;
+  const yaw = yawTo({ x, z }, { x: art.x, z: art.z });
+  const pitch = pitchTo(
+    { x, y: EYE_HEIGHT, z },
+    { x: art.x, y: art.y, z: art.z }
+  );
+
+  return { x, z, yaw, pitch };
+}
+
+export function closeViewForW(world, art, fovDeg) {
+  const fov = (fovDeg * Math.PI) / 180;
+  const distance = (art.h + 0.5) / (2 * Math.tan(fov / 2));
+  const x = art.x + art.nx * distance;
+  const z = art.z + art.nz * distance;
+  const yaw = yawTo({ x, z }, { x: art.x, z: art.z });
+
+  return { x, z, yaw, pitch: 0 };
+}
+
+export function roomAtW(world, p) {
+  for (const room of world.rooms) {
+    if (
+      p.x >= room.minX &&
+      p.x <= room.maxX &&
+      p.z >= room.minZ &&
+      p.z <= room.maxZ
+    ) {
+      return room.id;
+    }
+  }
+
+  return null;
 }
