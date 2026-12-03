@@ -1,4 +1,4 @@
-import { ARTWORKS, EYE_HEIGHT, FEATURE_ID, OBSTACLES, ROOM, START } from './layout.js';
+import { EYE_HEIGHT, WALL_THICKNESS, compileMuseum, validateMuseum } from './layout.js';
 import { createDamaskCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases } from './paintings.js';
 import { resolve } from './nav.js';
 
@@ -17,47 +17,159 @@ const PANEL_COLOURS = [
 
 const WAINSCOT_HEIGHT = 1.0;
 const CORNICE_HEIGHT = 0.2;
-const DAMASK_BOTTOM = WAINSCOT_HEIGHT;
-const DAMASK_TOP = ROOM.height - CORNICE_HEIGHT;
 const DAMASK_TILE_WIDTH = 0.5;
 const DAMASK_TILE_HEIGHT = 0.7;
 const PARQUET_TILE = 2.2;
+const HALF_WALL = WALL_THICKNESS / 2;
+const MAX_LIGHTS = 14;
+const OTHER_LIGHT_COUNT = 3;
+const SPOT_BUDGET = Math.max(0, MAX_LIGHTS - OTHER_LIGHT_COUNT);
+const DAMASK_PALETTES = {
+  'damask-groen': null,
+  'damask-rood': {
+    base: '#6b322f',
+    motif: '#83463f',
+    vein: '#6b322f'
+  }
+};
+
+const CONTROL_KEYS = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight'
+]);
+const LOOK_SPEED = 0.0032;
+const MOVE_SPEED = 2.2;
+const TURN_SPEED = 1.8;
+const MAX_PITCH = 0.6;
 
 const app = document.getElementById('app');
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1b1510);
+const keys = new Set();
 
-const camera = new THREE.PerspectiveCamera(
-  60,
-  window.innerWidth / window.innerHeight,
-  0.05,
-  120
-);
-camera.position.set(START.x, EYE_HEIGHT, START.z);
-camera.rotation.order = 'YXZ';
-camera.rotation.y = START.yaw;
-camera.rotation.x = START.pitch;
-
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.outputEncoding = THREE.sRGBEncoding;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.96;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-app.appendChild(renderer.domElement);
-
-const roomWidth = ROOM.maxX - ROOM.minX;
-const roomDepth = ROOM.maxZ - ROOM.minZ;
-const halfWall = ROOM.wallThickness / 2;
-const northFace = ROOM.minZ + halfWall;
-const southFace = ROOM.maxZ - halfWall;
-const westFace = ROOM.minX + halfWall;
-const eastFace = ROOM.maxX - halfWall;
-const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-
+let scene = null;
+let camera = null;
+let renderer = null;
 let envMap = null;
+let maxAnisotropy = 1;
+let activeWorld = null;
+let canvas = null;
+
+let damaskMaterials = new Map();
+let parquetCanvases = null;
+let plasterCanvases = null;
+let mahoganyUpright = null;
+let mahoganyFlat = null;
+let corniceMaterial = null;
+let wallCoreMaterial = null;
+let partitionCoreMaterial = null;
+let benchMaterial = null;
+let fabricMaterial = null;
+
+let yaw = 0;
+let pitch = 0;
+let dragging = false;
+let dragPointerId = null;
+let lastPointerX = 0;
+let lastPointerY = 0;
+let previousTime = 0;
+
+function showMuseumErrors(errors) {
+  const panel = document.createElement('div');
+  panel.setAttribute('role', 'alert');
+  panel.style.cssText =
+    'position:fixed;inset:0;z-index:10;display:flex;align-items:center;' +
+    'justify-content:center;padding:24px;overflow:auto;background:rgba(24,20,16,0.94);' +
+    'color:#f8f5ee;font:16px/1.5 system-ui,sans-serif;';
+
+  const box = document.createElement('div');
+  box.style.cssText = 'max-width:760px;';
+
+  const title = document.createElement('h1');
+  title.textContent = 'Het museum kan niet worden geopend';
+  title.style.cssText = 'margin:0 0 12px;font-size:22px;';
+  box.appendChild(title);
+
+  const intro = document.createElement('p');
+  intro.textContent = 'Controleer museum.json. Deze fouten staan erin:';
+  intro.style.cssText = 'margin:0 0 8px;';
+  box.appendChild(intro);
+
+  const list = document.createElement('ul');
+  list.style.cssText = 'margin:0;padding-left:22px;';
+  for (const message of errors) {
+    const item = document.createElement('li');
+    item.textContent = message;
+    item.style.cssText = 'margin:4px 0;';
+    list.appendChild(item);
+  }
+  box.appendChild(list);
+  panel.appendChild(box);
+  document.body.appendChild(panel);
+}
+
+async function loadMuseumConfig() {
+  const embeddedNode = document.getElementById('museum-data');
+  let config;
+  let embedded = false;
+
+  if (embeddedNode) {
+    embedded = true;
+    try {
+      config = JSON.parse(embeddedNode.textContent || '');
+    } catch (error) {
+      throw new Error('De ingebouwde museumgegevens zijn geen geldige JSON.');
+    }
+  } else {
+    let response;
+    try {
+      response = await fetch('museum.json');
+    } catch (error) {
+      throw new Error('museum.json kon niet worden geladen.');
+    }
+    if (!response.ok) {
+      throw new Error(`museum.json kon niet worden geladen (${response.status}).`);
+    }
+    try {
+      config = await response.json();
+    } catch (error) {
+      throw new Error('museum.json is geen geldige JSON.');
+    }
+  }
+
+  const errors = validateMuseum(config, { embedded });
+  if (errors.length > 0) {
+    const error = new Error('Het museum kan niet worden geopend.');
+    error.museumErrors = errors;
+    throw error;
+  }
+
+  return config;
+}
+
+function canvasTexture(paintCanvas, options = {}) {
+  const texture = new THREE.CanvasTexture(paintCanvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(options.repeatX || 1, options.repeatY || 1);
+  texture.anisotropy = maxAnisotropy;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+
+  if (options.srgb) texture.encoding = THREE.sRGBEncoding;
+
+  if (options.rotation) {
+    texture.center.set(0.5, 0.5);
+    texture.rotation = options.rotation;
+  }
+
+  texture.needsUpdate = true;
+  return texture;
+}
 
 function buildEnvironment() {
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -97,44 +209,10 @@ function buildEnvironment() {
   }
 }
 
-buildEnvironment();
-
-function canvasTexture(canvas, options = {}) {
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(options.repeatX || 1, options.repeatY || 1);
-  texture.anisotropy = maxAnisotropy;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-
-  if (options.srgb) texture.encoding = THREE.sRGBEncoding;
-
-  if (options.rotation) {
-    texture.center.set(0.5, 0.5);
-    texture.rotation = options.rotation;
-  }
-
-  texture.needsUpdate = true;
-  return texture;
-}
-
-const damaskCanvases = createDamaskCanvases(512);
-const damaskMaterial = new THREE.MeshStandardMaterial({
-  map: canvasTexture(damaskCanvases.map, { srgb: true }),
-  roughnessMap: canvasTexture(damaskCanvases.roughness),
-  roughness: 1,
-  metalness: 0,
-  envMap,
-  envMapIntensity: 0.32
-});
-
-const mahoganyCanvases = createMahoganyCanvases(512);
-
-function mahoganyMaterial(rotation) {
+function mahoganyMaterial(paintCanvases, rotation) {
   return new THREE.MeshStandardMaterial({
-    map: canvasTexture(mahoganyCanvases.map, { srgb: true, rotation }),
-    roughnessMap: canvasTexture(mahoganyCanvases.roughness, { rotation }),
+    map: canvasTexture(paintCanvases.map, { srgb: true, rotation }),
+    roughnessMap: canvasTexture(paintCanvases.roughness, { rotation }),
     roughness: 1,
     metalness: 0,
     envMap,
@@ -142,76 +220,95 @@ function mahoganyMaterial(rotation) {
   });
 }
 
-const mahoganyUpright = mahoganyMaterial(Math.PI / 2);
-const mahoganyFlat = mahoganyMaterial(0);
+function setupMaterials() {
+  const mahoganyCanvases = createMahoganyCanvases(512);
+  mahoganyUpright = mahoganyMaterial(mahoganyCanvases, Math.PI / 2);
+  mahoganyFlat = mahoganyMaterial(mahoganyCanvases, 0);
 
-const parquetCanvases = createParquetCanvases(1024);
-const parquetRepeatX = roomWidth / PARQUET_TILE;
-const parquetRepeatY = roomDepth / PARQUET_TILE;
-const floorMaterial = new THREE.MeshStandardMaterial({
-  map: canvasTexture(parquetCanvases.map, {
-    srgb: true,
-    repeatX: parquetRepeatX,
-    repeatY: parquetRepeatY
-  }),
-  roughnessMap: canvasTexture(parquetCanvases.roughness, {
-    repeatX: parquetRepeatX,
-    repeatY: parquetRepeatY
-  }),
-  roughness: 1,
-  metalness: 0,
-  envMap,
-  envMapIntensity: 0.5
-});
+  parquetCanvases = createParquetCanvases(1024);
+  plasterCanvases = createPlasterCanvases(256);
 
-const plasterCanvases = createPlasterCanvases(256);
-const ceilingMaterial = new THREE.MeshStandardMaterial({
-  map: canvasTexture(plasterCanvases.map, {
-    srgb: true,
-    repeatX: roomWidth / 2,
-    repeatY: roomDepth / 2
-  }),
-  roughness: 0.96,
-  metalness: 0,
-  envMap,
-  envMapIntensity: 0.16
-});
+  corniceMaterial = new THREE.MeshStandardMaterial({
+    color: 0xe9dfcb,
+    roughness: 0.9,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.16
+  });
 
-const corniceMaterial = new THREE.MeshStandardMaterial({
-  color: 0xe9dfcb,
-  roughness: 0.9,
-  metalness: 0,
-  envMap,
-  envMapIntensity: 0.16
-});
+  wallCoreMaterial = new THREE.MeshStandardMaterial({
+    color: 0x2b2620,
+    roughness: 1,
+    metalness: 0
+  });
 
-const wallCoreMaterial = new THREE.MeshStandardMaterial({
-  color: 0x2b2620,
-  roughness: 1,
-  metalness: 0
-});
+  partitionCoreMaterial = new THREE.MeshStandardMaterial({
+    color: 0x2a1d15,
+    roughness: 0.95,
+    metalness: 0
+  });
 
-const partitionCoreMaterial = new THREE.MeshStandardMaterial({
-  color: 0x2a1d15,
-  roughness: 0.95,
-  metalness: 0
-});
+  benchMaterial = new THREE.MeshStandardMaterial({
+    color: 0x8b6748,
+    roughness: 0.8,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.3
+  });
 
-const benchMaterial = new THREE.MeshStandardMaterial({
-  color: 0x8b6748,
-  roughness: 0.8,
-  metalness: 0,
-  envMap,
-  envMapIntensity: 0.3
-});
+  fabricMaterial = new THREE.MeshStandardMaterial({
+    color: 0x4f5c43,
+    roughness: 0.95,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.15
+  });
+}
 
-const fabricMaterial = new THREE.MeshStandardMaterial({
-  color: 0x4f5c43,
-  roughness: 0.95,
-  metalness: 0,
-  envMap,
-  envMapIntensity: 0.15
-});
+function damaskMaterialFor(kind) {
+  if (!damaskMaterials.has(kind)) {
+    const paintCanvases = createDamaskCanvases(512, DAMASK_PALETTES[kind] || null);
+    damaskMaterials.set(
+      kind,
+      new THREE.MeshStandardMaterial({
+        map: canvasTexture(paintCanvases.map, { srgb: true }),
+        roughnessMap: canvasTexture(paintCanvases.roughness),
+        roughness: 1,
+        metalness: 0,
+        envMap,
+        envMapIntensity: 0.32
+      })
+    );
+  }
+  return damaskMaterials.get(kind);
+}
+
+function floorMaterialFor(room) {
+  const repeatX = (room.maxX - room.minX) / PARQUET_TILE;
+  const repeatY = (room.maxZ - room.minZ) / PARQUET_TILE;
+
+  return new THREE.MeshStandardMaterial({
+    map: canvasTexture(parquetCanvases.map, { srgb: true, repeatX, repeatY }),
+    roughnessMap: canvasTexture(parquetCanvases.roughness, { repeatX, repeatY }),
+    roughness: 1,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.5
+  });
+}
+
+function ceilingMaterialFor(room) {
+  const repeatX = (room.maxX - room.minX) / 2;
+  const repeatY = (room.maxZ - room.minZ) / 2;
+
+  return new THREE.MeshStandardMaterial({
+    map: canvasTexture(plasterCanvases.map, { srgb: true, repeatX, repeatY }),
+    roughness: 0.96,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.16
+  });
+}
 
 function woodBoxGeometry(width, height, depth) {
   const geometry = new THREE.BoxGeometry(width, height, depth);
@@ -249,8 +346,11 @@ function addBox(width, height, depth, x, y, z, material, options = {}) {
   return mesh;
 }
 
-function addLocalBox(group, width, height, depth, x, y, z, material) {
-  const mesh = new THREE.Mesh(woodBoxGeometry(width, height, depth), material);
+function addLocalBox(group, width, height, depth, x, y, z, material, wood = true) {
+  const geometry = wood
+    ? woodBoxGeometry(width, height, depth)
+    : new THREE.BoxGeometry(width, height, depth);
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.position.set(x, y, z);
   mesh.castShadow = false;
   mesh.receiveShadow = true;
@@ -266,7 +366,7 @@ function addWallGroup(x, z, rotationY) {
   return group;
 }
 
-function addDamaskPlane(group, width, height, y, z) {
+function addDamaskPlane(group, width, height, y, z, material) {
   const geometry = new THREE.PlaneGeometry(width, height);
   const uv = geometry.attributes.uv;
 
@@ -279,7 +379,7 @@ function addDamaskPlane(group, width, height, y, z) {
   }
   uv.needsUpdate = true;
 
-  const mesh = new THREE.Mesh(geometry, damaskMaterial);
+  const mesh = new THREE.Mesh(geometry, material);
   mesh.position.set(0, y, z);
   mesh.receiveShadow = true;
   group.add(mesh);
@@ -298,11 +398,8 @@ function addWainscot(group, width) {
     mahoganyFlat
   );
 
-  // Base moulding at the floor and dado moulding on top of the panelling.
   addLocalBox(group, width, 0.12, 0.06, 0, 0.06, 0.05, mahoganyFlat);
   addLocalBox(group, width, 0.07, 0.10, 0, 0.985, 0.06, mahoganyFlat);
-
-  // Top and bottom rails.
   addLocalBox(group, width, 0.10, 0.04, 0, 0.92, 0.045, mahoganyFlat);
   addLocalBox(group, width, 0.10, 0.04, 0, 0.17, 0.045, mahoganyFlat);
 
@@ -315,7 +412,6 @@ function addWainscot(group, width) {
 
   for (let index = 0; index < count; index += 1) {
     const centre = -width / 2 + margin + bay * (index + 0.5);
-    // Recessed field, a bevelled step and the raised centre.
     addLocalBox(group, panelWidth, 0.68, 0.02, centre, 0.545, 0.035, mahoganyFlat);
     addLocalBox(group, panelWidth - 0.12, 0.52, 0.024, centre, 0.545, 0.046, mahoganyFlat);
     addLocalBox(group, panelWidth - 0.20, 0.48, 0.03, centre, 0.545, 0.052, mahoganyUpright);
@@ -327,78 +423,322 @@ function addWainscot(group, width) {
   }
 }
 
-function addCornice(group, width) {
-  addLocalBox(group, width, 0.08, 0.12, 0, 4.43, 0.06, corniceMaterial);
-  addLocalBox(group, width, 0.14, 0.22, 0, 4.53, 0.11, corniceMaterial);
+function addCornice(group, width, height) {
+  addLocalBox(group, width, 0.08, 0.12, 0, height - 0.17, 0.06, corniceMaterial);
+  addLocalBox(group, width, 0.14, 0.22, 0, height - 0.07, 0.11, corniceMaterial);
 }
 
-function addWallDressing(x, z, rotationY, width, top) {
+function addWallDressing(x, z, rotationY, width, bottom, top, material) {
   const group = addWallGroup(x, z, rotationY);
-  const bottom = DAMASK_BOTTOM;
-  const height = top - bottom;
+  const paintBottom = Math.max(bottom, WAINSCOT_HEIGHT);
+  const paintHeight = top - paintBottom;
 
-  addDamaskPlane(group, width, height, (top + bottom) / 2, 0.006);
-  addWainscot(group, width);
+  if (paintHeight > 1e-6) {
+    addDamaskPlane(
+      group,
+      width,
+      paintHeight,
+      (top + paintBottom) / 2,
+      0.006,
+      material
+    );
+  }
+
+  if (bottom <= 1e-6) addWainscot(group, width);
   return group;
 }
 
-const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(roomWidth, roomDepth),
-  floorMaterial
-);
-floor.rotation.x = -Math.PI / 2;
-floor.receiveShadow = true;
-scene.add(floor);
+function wallInfo(room, wall) {
+  if (wall === 'north') {
+    return {
+      axis: 'x',
+      boundary: room.minZ,
+      spanMin: room.minX,
+      spanMax: room.maxX,
+      faceLine: room.minZ + HALF_WALL,
+      rotation: 0,
+      dir: 1
+    };
+  }
+  if (wall === 'south') {
+    return {
+      axis: 'x',
+      boundary: room.maxZ,
+      spanMin: room.minX,
+      spanMax: room.maxX,
+      faceLine: room.maxZ - HALF_WALL,
+      rotation: Math.PI,
+      dir: -1
+    };
+  }
+  if (wall === 'west') {
+    return {
+      axis: 'z',
+      boundary: room.minX,
+      spanMin: room.minZ,
+      spanMax: room.maxZ,
+      faceLine: room.minX + HALF_WALL,
+      rotation: Math.PI / 2,
+      dir: 1
+    };
+  }
+  return {
+    axis: 'z',
+    boundary: room.maxX,
+    spanMin: room.minZ,
+    spanMax: room.maxZ,
+    faceLine: room.maxX - HALF_WALL,
+    rotation: -Math.PI / 2,
+    dir: -1
+  };
+}
 
-const ceiling = new THREE.Mesh(
-  new THREE.PlaneGeometry(roomWidth, roomDepth),
-  ceilingMaterial
-);
-ceiling.rotation.x = Math.PI / 2;
-ceiling.position.y = ROOM.height;
-ceiling.receiveShadow = true;
-scene.add(ceiling);
-
-addBox(roomWidth, ROOM.height, ROOM.wallThickness, 0, ROOM.height / 2, ROOM.minZ, wallCoreMaterial);
-addBox(roomWidth, ROOM.height, ROOM.wallThickness, 0, ROOM.height / 2, ROOM.maxZ, wallCoreMaterial);
-addBox(ROOM.wallThickness, ROOM.height, roomDepth, ROOM.minX, ROOM.height / 2, 0, wallCoreMaterial);
-addBox(ROOM.wallThickness, ROOM.height, roomDepth, ROOM.maxX, ROOM.height / 2, 0, wallCoreMaterial);
-
-addCornice(addWallDressing(0, northFace, 0, roomWidth, DAMASK_TOP), roomWidth);
-addCornice(addWallDressing(0, southFace, Math.PI, roomWidth, DAMASK_TOP), roomWidth);
-addCornice(addWallDressing(westFace, 0, Math.PI / 2, roomDepth, DAMASK_TOP), roomDepth);
-addCornice(addWallDressing(eastFace, 0, -Math.PI / 2, roomDepth, DAMASK_TOP), roomDepth);
-
-for (const obstacle of OBSTACLES) {
-  const width = obstacle.maxX - obstacle.minX;
-  const depth = obstacle.maxZ - obstacle.minZ;
-  const centreX = (obstacle.minX + obstacle.maxX) / 2;
-  const centreZ = (obstacle.minZ + obstacle.maxZ) / 2;
-
-  if (obstacle.id === 'bench') {
-    addBox(width, obstacle.height, depth, centreX, obstacle.height / 2, centreZ, benchMaterial, {
-      castShadow: true
-    });
-    continue;
+function roomSharesLine(other, info) {
+  if (info.axis === 'x') {
+    const onLine =
+      Math.abs(other.minZ - info.boundary) <= 1e-9 ||
+      Math.abs(other.maxZ - info.boundary) <= 1e-9;
+    return (
+      onLine &&
+      other.minX < info.spanMax - 1e-9 &&
+      info.spanMin < other.maxX - 1e-9
+    );
   }
 
-  if (!obstacle.id.startsWith('partition')) continue;
+  const onLine =
+    Math.abs(other.minX - info.boundary) <= 1e-9 ||
+    Math.abs(other.maxX - info.boundary) <= 1e-9;
+  return (
+    onLine &&
+    other.minZ < info.spanMax - 1e-9 &&
+    info.spanMin < other.maxZ - 1e-9
+  );
+}
 
-  addBox(width, obstacle.height, depth, centreX, obstacle.height / 2, centreZ, partitionCoreMaterial, {
-    castShadow: true
-  });
+function wallOpenings(room, info, museum) {
+  return museum.doorways
+    .filter(
+      (door) =>
+        door.axis === info.axis &&
+        Math.abs(door.line - info.boundary) <= 1e-9 &&
+        door.between.includes(room.id) &&
+        door.min >= info.spanMin - 1e-9 &&
+        door.max <= info.spanMax + 1e-9
+    )
+    .map((door) => ({ min: door.min, max: door.max, height: door.height }))
+    .sort((a, b) => a.min - b.min);
+}
 
-  addWallDressing(obstacle.minX, centreZ, -Math.PI / 2, depth, obstacle.height - 0.02);
-  addWallDressing(obstacle.maxX, centreZ, Math.PI / 2, depth, obstacle.height - 0.02);
-  addWallDressing(centreX, obstacle.minZ, Math.PI, width, obstacle.height - 0.02);
-  addWallDressing(centreX, obstacle.maxZ, 0, width, obstacle.height - 0.02);
+function solidSegments(info, openings) {
+  const ordered = openings.slice().sort((a, b) => a.min - b.min);
+  const segments = [];
+  let cursor = info.spanMin;
+
+  for (const opening of ordered) {
+    if (opening.min > cursor + 1e-9) {
+      segments.push({ min: cursor, max: Math.min(opening.min, info.spanMax) });
+    }
+    cursor = Math.max(cursor, opening.max);
+  }
+  if (cursor < info.spanMax - 1e-9) {
+    segments.push({ min: cursor, max: info.spanMax });
+  }
+
+  return segments.filter((segment) => segment.max - segment.min > 1e-6);
+}
+
+function addCorePiece(info, min, max, bottom, top) {
+  const length = max - min;
+  if (length <= 1e-6 || top - bottom <= 1e-6) return;
+  const centre = (min + max) / 2;
+  const y = (bottom + top) / 2;
+
+  if (info.axis === 'x') {
+    addBox(length, top - bottom, WALL_THICKNESS, centre, y, info.boundary, wallCoreMaterial);
+  } else {
+    addBox(WALL_THICKNESS, top - bottom, length, info.boundary, y, centre, wallCoreMaterial);
+  }
+}
+
+function addDressingPiece(info, material, min, max, bottom, top) {
+  const width = max - min;
+  if (width <= 1e-6 || top - bottom <= 1e-6) return;
+  const centre = (min + max) / 2;
+  const x = info.axis === 'x' ? centre : info.faceLine;
+  const z = info.axis === 'x' ? info.faceLine : centre;
+  addWallDressing(x, z, info.rotation, width, bottom, top, material);
+}
+
+function addCornicePiece(info, min, max, height) {
+  const width = max - min;
+  if (width <= 1e-6) return;
+  const centre = (min + max) / 2;
+  const x = info.axis === 'x' ? centre : info.faceLine;
+  const z = info.axis === 'x' ? info.faceLine : centre;
+  const group = addWallGroup(x, z, info.rotation);
+  addCornice(group, width, height);
+}
+
+function buildWallPieces(info, openings, height, material) {
+  const top = height - CORNICE_HEIGHT;
+
+  for (const segment of solidSegments(info, openings)) {
+    addCorePiece(info, segment.min, segment.max, 0, height);
+    addDressingPiece(info, material, segment.min, segment.max, 0, top);
+  }
+
+  for (const opening of openings) {
+    addCorePiece(info, opening.min, opening.max, opening.height, height);
+    addDressingPiece(info, material, opening.min, opening.max, opening.height, top);
+  }
+
+  addCornicePiece(info, info.spanMin, info.spanMax, height);
+}
+
+function addWallDressings(info, openings, height, material) {
+  const top = height - CORNICE_HEIGHT;
+
+  for (const segment of solidSegments(info, openings)) {
+    addDressingPiece(info, material, segment.min, segment.max, 0, top);
+  }
+
+  for (const opening of openings) {
+    addDressingPiece(info, material, opening.min, opening.max, opening.height, top);
+  }
+
+  addCornicePiece(info, info.spanMin, info.spanMax, height);
+}
+
+function oppositeWallInfo(info, min, max) {
+  return {
+    ...info,
+    spanMin: min,
+    spanMax: max,
+    faceLine: info.boundary - info.dir * HALF_WALL,
+    rotation: info.rotation + Math.PI
+  };
+}
+
+function buildRoomSurfaces(room) {
+  const width = room.maxX - room.minX;
+  const depth = room.maxZ - room.minZ;
+  const centreX = (room.minX + room.maxX) / 2;
+  const centreZ = (room.minZ + room.maxZ) / 2;
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, depth),
+    floorMaterialFor(room)
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(centreX, 0, centreZ);
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  const ceiling = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, depth),
+    ceilingMaterialFor(room)
+  );
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.set(centreX, room.height, centreZ);
+  ceiling.receiveShadow = true;
+  scene.add(ceiling);
+}
+
+function buildRooms(museum) {
+  for (let index = 0; index < museum.rooms.length; index += 1) {
+    const room = museum.rooms[index];
+    buildRoomSurfaces(room);
+
+    for (const wall of ['north', 'south', 'west', 'east']) {
+      const info = wallInfo(room, wall);
+      const sharedEarlier = museum.rooms
+        .slice(0, index)
+        .some((other) => roomSharesLine(other, info));
+      if (sharedEarlier) continue;
+
+      const openings = wallOpenings(room, info, museum);
+      buildWallPieces(info, openings, room.height, damaskMaterialFor(room.walls));
+
+      for (let otherIndex = index + 1; otherIndex < museum.rooms.length; otherIndex += 1) {
+        const other = museum.rooms[otherIndex];
+        if (!roomSharesLine(other, info)) continue;
+
+        const overlapMin = info.axis === 'x'
+          ? Math.max(info.spanMin, other.minX)
+          : Math.max(info.spanMin, other.minZ);
+        const overlapMax = info.axis === 'x'
+          ? Math.min(info.spanMax, other.maxX)
+          : Math.min(info.spanMax, other.maxZ);
+        if (overlapMax - overlapMin <= 1e-6) continue;
+
+        const otherInfo = oppositeWallInfo(info, overlapMin, overlapMax);
+        const otherOpenings = wallOpenings(other, otherInfo, museum);
+        addWallDressings(
+          otherInfo,
+          otherOpenings,
+          other.height,
+          damaskMaterialFor(other.walls)
+        );
+      }
+    }
+  }
+}
+
+function buildPartition(object, width, depth, centreX, centreZ) {
+  addBox(
+    width,
+    object.height,
+    depth,
+    centreX,
+    object.height / 2,
+    centreZ,
+    partitionCoreMaterial,
+    { castShadow: true }
+  );
+
+  addWallDressing(
+    object.minX,
+    centreZ,
+    -Math.PI / 2,
+    depth,
+    0,
+    object.height - 0.02,
+    damaskMaterialFor('damask-groen')
+  );
+  addWallDressing(
+    object.maxX,
+    centreZ,
+    Math.PI / 2,
+    depth,
+    0,
+    object.height - 0.02,
+    damaskMaterialFor('damask-groen')
+  );
+  addWallDressing(
+    centreX,
+    object.minZ,
+    Math.PI,
+    width,
+    0,
+    object.height - 0.02,
+    damaskMaterialFor('damask-groen')
+  );
+  addWallDressing(
+    centreX,
+    object.maxZ,
+    0,
+    width,
+    0,
+    object.height - 0.02,
+    damaskMaterialFor('damask-groen')
+  );
 
   const cap = addBox(
     depth + 0.06,
     0.08,
     width + 0.04,
     centreX,
-    obstacle.height,
+    object.height,
     centreZ,
     mahoganyFlat,
     { wood: true }
@@ -406,173 +746,286 @@ for (const obstacle of OBSTACLES) {
   cap.rotation.y = Math.PI / 2;
 }
 
-const feature = ARTWORKS.find((art) => art.id === FEATURE_ID);
+function buildObjects(museum) {
+  for (const object of museum.obstacles) {
+    const width = object.maxX - object.minX;
+    const depth = object.maxZ - object.minZ;
+    const centreX = (object.minX + object.maxX) / 2;
+    const centreZ = (object.minZ + object.maxZ) / 2;
 
-if (feature) {
+    if (object.type === 'tussenwand') {
+      buildPartition(object, width, depth, centreX, centreZ);
+      continue;
+    }
+
+    let material = benchMaterial;
+    if (object.type === 'sokkel') material = corniceMaterial;
+    if (object.type === 'reling') material = mahoganyFlat;
+
+    addBox(
+      width,
+      object.height,
+      depth,
+      centreX,
+      object.height / 2,
+      centreZ,
+      material,
+      { castShadow: true }
+    );
+  }
+}
+
+function buildFeature(museum) {
+  const feature = museum.artworks.find((art) => art.id === museum.feature);
+  if (!feature) return;
+
+  const group = new THREE.Group();
+  group.position.set(feature.x, 0, feature.z);
+  group.rotation.y = Math.atan2(feature.nx, feature.nz);
+  scene.add(group);
+
   const panelWidth = 2.8;
   const panelHeight = 1.8;
   const panelCentreY = 1.95;
-  const panelZ = northFace + 0.022;
-  const edgeZ = northFace + 0.026;
 
-  addBox(panelWidth, panelHeight, 0.03, feature.x, panelCentreY, panelZ, fabricMaterial);
-  addBox(panelWidth + 0.12, 0.06, 0.045, feature.x, panelCentreY + panelHeight / 2, edgeZ, mahoganyFlat, { wood: true });
-  addBox(panelWidth + 0.12, 0.06, 0.045, feature.x, panelCentreY - panelHeight / 2, edgeZ, mahoganyFlat, { wood: true });
-  addBox(0.06, panelHeight + 0.12, 0.045, feature.x - panelWidth / 2, panelCentreY, edgeZ, mahoganyUpright, { wood: true });
-  addBox(0.06, panelHeight + 0.12, 0.045, feature.x + panelWidth / 2, panelCentreY, edgeZ, mahoganyUpright, { wood: true });
+  addLocalBox(
+    group,
+    panelWidth,
+    panelHeight,
+    0.03,
+    0,
+    panelCentreY,
+    -0.008,
+    fabricMaterial,
+    false
+  );
+  addLocalBox(
+    group,
+    panelWidth + 0.12,
+    0.06,
+    0.045,
+    0,
+    panelCentreY + panelHeight / 2,
+    -0.004,
+    mahoganyFlat
+  );
+  addLocalBox(
+    group,
+    panelWidth + 0.12,
+    0.06,
+    0.045,
+    0,
+    panelCentreY - panelHeight / 2,
+    -0.004,
+    mahoganyFlat
+  );
+  addLocalBox(
+    group,
+    0.06,
+    panelHeight + 0.12,
+    0.045,
+    -panelWidth / 2,
+    panelCentreY,
+    -0.004,
+    mahoganyUpright
+  );
+  addLocalBox(
+    group,
+    0.06,
+    panelHeight + 0.12,
+    0.045,
+    panelWidth / 2,
+    panelCentreY,
+    -0.004,
+    mahoganyUpright
+  );
 }
 
-for (let index = 0; index < ARTWORKS.length; index += 1) {
-  const art = ARTWORKS[index];
-  const panel = new THREE.Mesh(
-    new THREE.PlaneGeometry(art.w, art.h),
-    new THREE.MeshStandardMaterial({
-      color: PANEL_COLOURS[index % PANEL_COLOURS.length],
-      roughness: 0.75,
-      metalness: 0,
-      envMap,
-      envMapIntensity: 0.3
-    })
-  );
+function loadArtworkImage(art) {
+  const loader = new THREE.TextureLoader();
+  loader.load(
+    art.image,
+    (texture) => {
+      texture.encoding = THREE.sRGBEncoding;
+      texture.anisotropy = maxAnisotropy;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
 
-  panel.position.set(
-    art.x + art.nx * 0.02,
-    art.y,
-    art.z + art.nz * 0.02
-  );
-  panel.rotation.y = Math.atan2(art.nx, art.nz);
-  scene.add(panel);
+      const image = texture.image;
+      const aspect = image && image.width && image.height
+        ? image.width / image.height
+        : art.w / art.h;
+      let width = art.w;
+      let height = art.h;
 
-  const spread = Math.atan2(Math.hypot(art.w, art.h) / 2 + 0.2, 1.55);
-  const spotlight = new THREE.SpotLight(0xffe7c4, 0.72, 7, spread, 0.6, 1);
-  spotlight.position.set(
-    art.x + art.nx * 1.6,
-    art.y + 1.0,
-    art.z + art.nz * 1.6
+      if (width / height > aspect) width = height * aspect;
+      else height = width / aspect;
+
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, height),
+        new THREE.MeshStandardMaterial({
+          map: texture,
+          roughness: 0.75,
+          metalness: 0,
+          envMap,
+          envMapIntensity: 0.3
+        })
+      );
+      mesh.position.set(
+        art.x + art.nx * 0.03,
+        art.y,
+        art.z + art.nz * 0.03
+      );
+      mesh.rotation.y = Math.atan2(art.nx, art.nz);
+      scene.add(mesh);
+    },
+    undefined,
+    () => {
+      console.warn(
+        `Kunstwerk "${art.id}": de afbeelding kon niet worden geladen; het paneel blijft staan.`
+      );
+    }
   );
-  spotlight.target.position.set(art.x, art.y, art.z);
-  scene.add(spotlight);
-  scene.add(spotlight.target);
 }
 
-const hemisphere = new THREE.HemisphereLight(0xfff3df, 0xd8c8ad, 0.52);
-hemisphere.position.set(0, ROOM.height, 0);
-scene.add(hemisphere);
+function buildArtworks(museum) {
+  for (let index = 0; index < museum.artworks.length; index += 1) {
+    const art = museum.artworks[index];
+    const panel = new THREE.Mesh(
+      new THREE.PlaneGeometry(art.w, art.h),
+      new THREE.MeshStandardMaterial({
+        color: PANEL_COLOURS[index % PANEL_COLOURS.length],
+        roughness: 0.75,
+        metalness: 0,
+        envMap,
+        envMapIntensity: 0.3
+      })
+    );
 
-const ambient = new THREE.AmbientLight(0xffe2bd, 0.18);
-scene.add(ambient);
+    panel.position.set(
+      art.x + art.nx * 0.02,
+      art.y,
+      art.z + art.nz * 0.02
+    );
+    panel.rotation.y = Math.atan2(art.nx, art.nz);
+    scene.add(panel);
 
-const keyLight = new THREE.DirectionalLight(0xffedd0, 0.5);
-keyLight.position.set(3, ROOM.height - 0.2, 4);
-keyLight.target.position.set(0, 0, 0);
-keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(2048, 2048);
-keyLight.shadow.camera.left = -15;
-keyLight.shadow.camera.right = 15;
-keyLight.shadow.camera.top = 8;
-keyLight.shadow.camera.bottom = -8;
-keyLight.shadow.camera.near = 0.5;
-keyLight.shadow.camera.far = 25;
-keyLight.shadow.bias = -0.0005;
-scene.add(keyLight);
-scene.add(keyLight.target);
+    if (art.image) loadArtworkImage(art);
 
-// Nothing moves, so the contact shadows can be baked once.
-renderer.shadowMap.autoUpdate = false;
-renderer.shadowMap.needsUpdate = true;
+    if (index >= SPOT_BUDGET) continue;
 
-const CONTROL_KEYS = new Set([
-  'KeyW',
-  'KeyA',
-  'KeyS',
-  'KeyD',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight'
-]);
-const LOOK_SPEED = 0.0032;
-const MOVE_SPEED = 2.2;
-const TURN_SPEED = 1.8;
-const MAX_PITCH = 0.6;
-
-const keys = new Set();
-const canvas = renderer.domElement;
-let yaw = START.yaw;
-let pitch = START.pitch;
-let dragging = false;
-let dragPointerId = null;
-let lastPointerX = 0;
-let lastPointerY = 0;
-
-window.addEventListener('keydown', (event) => {
-  if (!CONTROL_KEYS.has(event.code)) return;
-  event.preventDefault();
-  keys.add(event.code);
-});
-
-window.addEventListener('keyup', (event) => {
-  if (!CONTROL_KEYS.has(event.code)) return;
-  event.preventDefault();
-  keys.delete(event.code);
-});
-
-window.addEventListener('blur', () => {
-  keys.clear();
-});
-
-canvas.addEventListener('pointerdown', (event) => {
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
-  dragging = true;
-  dragPointerId = event.pointerId;
-  lastPointerX = event.clientX;
-  lastPointerY = event.clientY;
-  canvas.setPointerCapture(event.pointerId);
-});
-
-canvas.addEventListener('pointermove', (event) => {
-  if (!dragging || event.pointerId !== dragPointerId) return;
-
-  const dx = event.clientX - lastPointerX;
-  const dy = event.clientY - lastPointerY;
-  lastPointerX = event.clientX;
-  lastPointerY = event.clientY;
-
-  yaw -= dx * LOOK_SPEED;
-  pitch -= dy * LOOK_SPEED;
-  pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
-});
-
-function endDrag(event) {
-  if (!dragging || event.pointerId !== dragPointerId) return;
-
-  dragging = false;
-  dragPointerId = null;
-  if (canvas.hasPointerCapture(event.pointerId)) {
-    canvas.releasePointerCapture(event.pointerId);
+    const spread = Math.atan2(Math.hypot(art.w, art.h) / 2 + 0.2, 1.55);
+    const spotlight = new THREE.SpotLight(0xffe7c4, 0.72, 7, spread, 0.6, 1);
+    spotlight.position.set(
+      art.x + art.nx * 1.6,
+      art.y + 1.0,
+      art.z + art.nz * 1.6
+    );
+    spotlight.target.position.set(art.x, art.y, art.z);
+    scene.add(spotlight);
+    scene.add(spotlight.target);
   }
 }
 
-canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', endDrag);
-canvas.addEventListener('lostpointercapture', (event) => {
-  if (event.pointerId === dragPointerId) {
+function buildLights(museum) {
+  const minX = Math.min(...museum.rooms.map((room) => room.minX));
+  const maxX = Math.max(...museum.rooms.map((room) => room.maxX));
+  const minZ = Math.min(...museum.rooms.map((room) => room.minZ));
+  const maxZ = Math.max(...museum.rooms.map((room) => room.maxZ));
+  const maxHeight = Math.max(...museum.rooms.map((room) => room.height));
+  const centreX = (minX + maxX) / 2;
+  const centreZ = (minZ + maxZ) / 2;
+
+  const hemisphere = new THREE.HemisphereLight(0xfff3df, 0xd8c8ad, 0.52);
+  hemisphere.position.set(centreX, maxHeight, centreZ);
+  scene.add(hemisphere);
+
+  const ambient = new THREE.AmbientLight(0xffe2bd, 0.18);
+  scene.add(ambient);
+
+  const keyLight = new THREE.DirectionalLight(0xffedd0, 0.5);
+  keyLight.position.set(centreX + 3, maxHeight - 0.2, centreZ + 4);
+  keyLight.target.position.set(centreX, 0, centreZ);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(2048, 2048);
+
+  const span = Math.max(maxX - minX, maxZ - minZ);
+  const shadowSpan = span / 2 + 4;
+  keyLight.shadow.camera.left = -shadowSpan;
+  keyLight.shadow.camera.right = shadowSpan;
+  keyLight.shadow.camera.top = shadowSpan;
+  keyLight.shadow.camera.bottom = -shadowSpan;
+  keyLight.shadow.camera.near = 0.5;
+  keyLight.shadow.camera.far = Math.max(span * 2, 30);
+  keyLight.shadow.bias = -0.0005;
+  keyLight.shadow.camera.updateProjectionMatrix();
+
+  scene.add(keyLight);
+  scene.add(keyLight.target);
+}
+
+function setupControls(museum) {
+  canvas = renderer.domElement;
+  yaw = museum.start.yaw;
+  pitch = museum.start.pitch;
+
+  window.addEventListener('keydown', (event) => {
+    if (!CONTROL_KEYS.has(event.code)) return;
+    event.preventDefault();
+    keys.add(event.code);
+  });
+
+  window.addEventListener('keyup', (event) => {
+    if (!CONTROL_KEYS.has(event.code)) return;
+    event.preventDefault();
+    keys.delete(event.code);
+  });
+
+  window.addEventListener('blur', () => {
+    keys.clear();
+  });
+
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    dragging = true;
+    dragPointerId = event.pointerId;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    canvas.setPointerCapture(event.pointerId);
+  });
+
+  canvas.addEventListener('pointermove', (event) => {
+    if (!dragging || event.pointerId !== dragPointerId) return;
+
+    const dx = event.clientX - lastPointerX;
+    const dy = event.clientY - lastPointerY;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+
+    yaw -= dx * LOOK_SPEED;
+    pitch -= dy * LOOK_SPEED;
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch));
+  });
+
+  function endDrag(event) {
+    if (!dragging || event.pointerId !== dragPointerId) return;
+
     dragging = false;
     dragPointerId = null;
+    if (canvas.hasPointerCapture(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
   }
-});
 
-function resize() {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(width, height);
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('lostpointercapture', (event) => {
+    if (event.pointerId === dragPointerId) {
+      dragging = false;
+      dragPointerId = null;
+    }
+  });
 }
-
-window.addEventListener('resize', resize);
 
 function update(dt) {
   const turn =
@@ -600,7 +1053,7 @@ function update(dt) {
       moveX /= length;
       moveZ /= length;
       const step = MOVE_SPEED * dt;
-      const resolved = resolve({
+      const resolved = resolve(activeWorld, {
         x: camera.position.x + moveX * step,
         z: camera.position.z + moveZ * step
       });
@@ -615,7 +1068,16 @@ function update(dt) {
   camera.rotation.z = 0;
 }
 
-let previousTime = performance.now();
+function resize() {
+  if (!camera) return;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(width, height);
+}
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -632,4 +1094,63 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 
-requestAnimationFrame(frame);
+function buildMuseum(museum) {
+  activeWorld = museum;
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1b1510);
+
+  camera = new THREE.PerspectiveCamera(
+    60,
+    window.innerWidth / window.innerHeight,
+    0.05,
+    120
+  );
+  camera.position.set(museum.start.x, EYE_HEIGHT, museum.start.z);
+  camera.rotation.order = 'YXZ';
+  camera.rotation.y = museum.start.yaw;
+  camera.rotation.x = museum.start.pitch;
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.96;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  app.appendChild(renderer.domElement);
+
+  maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  damaskMaterials = new Map();
+
+  buildEnvironment();
+  setupMaterials();
+  buildRooms(museum);
+  buildObjects(museum);
+  buildFeature(museum);
+  buildArtworks(museum);
+  buildLights(museum);
+
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+
+  setupControls(museum);
+  window.addEventListener('resize', resize);
+
+  previousTime = performance.now();
+  requestAnimationFrame(frame);
+}
+
+async function startMuseum() {
+  try {
+    const config = await loadMuseumConfig();
+    buildMuseum(compileMuseum(config));
+  } catch (error) {
+    const errors = Array.isArray(error.museumErrors)
+      ? error.museumErrors
+      : [error.message || String(error)];
+    showMuseumErrors(errors);
+  }
+}
+
+startMuseum();

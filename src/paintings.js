@@ -163,13 +163,18 @@ function paintWovenNoise(canvas, seed, amplitude, weave) {
   ctx.putImageData(image, 0, 0);
 }
 
-export function createDamaskCanvases(size = 512) {
+export function createDamaskCanvases(size = 512, palette = null) {
   const colourCanvas = paintCanvas(size);
   const roughCanvas = paintCanvas(size);
   const colour = colourCanvas.getContext('2d');
   const rough = roughCanvas.getContext('2d');
+  const tones = palette || {
+    base: '#6f7d5e',
+    motif: '#7f8b68',
+    vein: '#6f7d5e'
+  };
 
-  colour.fillStyle = '#6f7d5e';
+  colour.fillStyle = tones.base;
   colour.fillRect(0, 0, size, size);
   rough.fillStyle = '#e6e6e6';
   rough.fillRect(0, 0, size, size);
@@ -187,7 +192,7 @@ export function createDamaskCanvases(size = 512) {
       for (let dy = -1; dy <= 1; dy += 1) {
         const cx = (x + dx) * size;
         const cy = (y + dy) * size;
-        paintDamaskMotif(colour, cx, cy, halfWidth, halfHeight, '#7f8b68', '#6f7d5e');
+        paintDamaskMotif(colour, cx, cy, halfWidth, halfHeight, tones.motif, tones.vein);
         paintDamaskMotif(rough, cx, cy, halfWidth, halfHeight, '#969696', '#e6e6e6');
       }
     }
