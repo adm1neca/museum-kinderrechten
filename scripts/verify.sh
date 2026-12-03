@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 node --version
 for f in src/*.js scripts/*.mjs test/*.js; do node --check "$f"; done
-node --test test/
+node --test test/*.test.js
 node scripts/build.mjs
 out=dist/index.html
 test -s "$out" || { echo "dist/index.html missing"; exit 1; }
