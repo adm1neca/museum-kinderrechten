@@ -138,3 +138,20 @@ test('start_inside_an_object', () => {
   config.start.z = 2.5;
   assertNamedError(config, 'start');
 });
+
+test('embedded_data_uri_is_valid_only_when_embedded', () => {
+  const config = baseConfig();
+  config.artworks[0].image = 'data:image/png;base64,iVBORw0KGgo=';
+
+  assert.deepEqual(validateMuseum(config, { embedded: true }), []);
+  assertNamedError(config, 'art1');
+  assert.deepEqual(errorsFor(config), validateMuseum(config, { embedded: false }));
+});
+
+test('embedded_rejects_unsupported_data_uri', () => {
+  const config = baseConfig();
+  config.artworks[0].image = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+
+  assertNamedError(config, 'art1');
+  assert.ok(validateMuseum(config, { embedded: true }).length > 0);
+});

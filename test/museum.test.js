@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { compileMuseum, validateMuseum } from '../src/layout.js';
-import { isFreeW, viewpointForW } from '../src/nav.js';
+import { isFree, viewpointFor } from '../src/nav.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const config = JSON.parse(readFileSync(join(ROOT, 'museum.json'), 'utf8'));
@@ -40,9 +40,9 @@ test('museum_has_eleven_unique_artworks', () => {
 
 test('museum_viewpoints_and_start_are_walkable', () => {
   for (const art of world.artworks) {
-    assert.ok(isFreeW(world, viewpointForW(world, art)), `${art.id} has no walkable viewpoint`);
+    assert.ok(isFree(world, viewpointFor(world, art)), `${art.id} has no walkable viewpoint`);
   }
-  assert.ok(isFreeW(world, world.start));
+  assert.ok(isFree(world, world.start));
 });
 
 test('original_artworks_keep_their_positions', () => {

@@ -1,36 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
-  ARTWORKS,
   EYE_HEIGHT,
-  OBSTACLES,
   PLAYER_RADIUS,
-  ROOM
+  compileMuseum
 } from '../src/layout.js';
 import {
   angleDelta,
   easeInOutSine,
+  isFree,
   resolve,
   segmentBlocked,
   viewpointFor,
   yawTo
 } from '../src/nav.js';
 
-const HALF_WALL = ROOM.wallThickness / 2;
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const config = JSON.parse(readFileSync(join(ROOT, 'museum.json'), 'utf8'));
+const world = compileMuseum(config);
 
-test('resolve_clamps_to_room', () => {
-  const p = resolve({ x: 100, z: 100 });
+function insideSomeRoom(point) {
+  return world.rooms.some(
+    (room) =>
+      point.x >= room.minX + PLAYER_RADIUS &&
+      point.x <= room.maxX - PLAYER_RADIUS &&
+      point.z >= room.minZ + PLAYER_RADIUS &&
+      point.z <= room.maxZ - PLAYER_RADIUS
+  );
+}
 
-  assert.ok(p.x <= ROOM.maxX - HALF_WALL - PLAYER_RADIUS);
-  assert.ok(p.x >= ROOM.minX + HALF_WALL + PLAYER_RADIUS);
-  assert.ok(p.z <= ROOM.maxZ - HALF_WALL - PLAYER_RADIUS);
-  assert.ok(p.z >= ROOM.minZ + HALF_WALL + PLAYER_RADIUS);
+test('resolve_clamps_to_a_room', () => {
+  const p = resolve(world, { x: 100, z: 100 });
+
+  assert.ok(insideSomeRoom(p));
+  assert.ok(isFree(world, p));
 });
 
 test('resolve_pushes_out_of_partition', () => {
-  const partition = OBSTACLES.find((obstacle) => obstacle.id === 'partition-west');
-  const p = resolve({ x: -5, z: 0 });
+  const partition = world.obstacles.find((object) => object.id === 'partition-west');
+  const p = resolve(world, { x: -5, z: 0 });
   const outside =
     p.x <= partition.minX - PLAYER_RADIUS ||
     p.x >= partition.maxX + PLAYER_RADIUS ||
@@ -41,8 +53,8 @@ test('resolve_pushes_out_of_partition', () => {
 });
 
 test('segment_through_partition_is_blocked', () => {
-  assert.equal(segmentBlocked({ x: -8, z: 0 }, { x: -2, z: 0 }), true);
-  assert.equal(segmentBlocked({ x: -8, z: 5 }, { x: 8, z: 5 }), false);
+  assert.equal(segmentBlocked(world, { x: -8, z: 0 }, { x: -2, z: 0 }), true);
+  assert.equal(segmentBlocked(world, { x: -8, z: 5 }, { x: 8, z: 5 }), false);
 });
 
 test('yaw_conventions', () => {
@@ -69,8 +81,8 @@ test('easing_endpoints', () => {
 });
 
 test('viewpoint_faces_artwork', () => {
-  for (const art of ARTWORKS) {
-    const viewpoint = viewpointFor(art);
+  for (const art of world.artworks) {
+    const viewpoint = viewpointFor(world, art);
     const forward = {
       x: -Math.sin(viewpoint.yaw),
       z: -Math.cos(viewpoint.yaw)
