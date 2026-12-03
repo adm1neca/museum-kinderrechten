@@ -57,6 +57,66 @@ function museumIntervalsOverlap(aMin, aMax, bMin, bMax) {
   return aMin < bMax - 1e-9 && bMin < aMax - 1e-9;
 }
 
+export function uncoveredSpans(span, coveredSpans = []) {
+  if (!museumIsPair(span) || !(span[1] > span[0])) return [];
+
+  const min = span[0];
+  const max = span[1];
+  const covered = (Array.isArray(coveredSpans) ? coveredSpans : [])
+    .filter(museumIsPair)
+    .map(([start, end]) => [
+      Math.max(min, Math.min(start, end)),
+      Math.min(max, Math.max(start, end))
+    ])
+    .filter(([start, end]) => end - start > 1e-9)
+    .sort((a, b) => a[0] - b[0]);
+
+  const result = [];
+  let cursor = min;
+
+  for (const [start, end] of covered) {
+    if (start > cursor + 1e-9) result.push([cursor, start]);
+    if (end > cursor) cursor = end;
+  }
+  if (cursor < max - 1e-9) result.push([cursor, max]);
+
+  return result;
+}
+
+export function relingLayout(object, postInset = 0.06) {
+  const minX = Array.isArray(object.x) ? object.x[0] : object.minX;
+  const maxX = Array.isArray(object.x) ? object.x[1] : object.maxX;
+  const minZ = Array.isArray(object.z) ? object.z[0] : object.minZ;
+  const maxZ = Array.isArray(object.z) ? object.z[1] : object.maxZ;
+  const width = maxX - minX;
+  const depth = maxZ - minZ;
+  const inset = Math.max(0, postInset);
+
+  if (width >= depth) {
+    const centreZ = (minZ + maxZ) / 2;
+    const step = Math.min(inset, width / 2);
+    return {
+      axis: 'x',
+      posts: [
+        { x: minX + step, z: centreZ },
+        { x: maxX - step, z: centreZ }
+      ],
+      railLength: Math.max(0, width - step * 2)
+    };
+  }
+
+  const centreX = (minX + maxX) / 2;
+  const step = Math.min(inset, depth / 2);
+  return {
+    axis: 'z',
+    posts: [
+      { x: centreX, z: minZ + step },
+      { x: centreX, z: maxZ - step }
+    ],
+    railLength: Math.max(0, depth - step * 2)
+  };
+}
+
 function museumIdLabel(item, index, kind) {
   const id = item && museumIsText(item.id) ? item.id : `#${index + 1}`;
   return `${kind} "${id}"`;
