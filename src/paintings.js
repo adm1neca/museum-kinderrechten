@@ -394,6 +394,173 @@ export function createPlasterCanvases(size = 256) {
   return { map: colourCanvas, roughness: roughCanvas };
 }
 
+function paintFrameLeaf(ctx, size, angle) {
+  ctx.save();
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(size * 0.08, -size * 0.10, size * 0.26, -size * 0.15, size * 0.42, 0);
+  ctx.bezierCurveTo(size * 0.26, size * 0.15, size * 0.08, size * 0.10, 0, 0);
+  ctx.closePath();
+
+  const fill = ctx.createLinearGradient(0, -size * 0.12, size * 0.42, size * 0.12);
+  fill.addColorStop(0, '#f4f4f4');
+  fill.addColorStop(0.45, '#d2d2d2');
+  fill.addColorStop(1, '#8c8c8c');
+  ctx.fillStyle = fill;
+  ctx.fill();
+
+  ctx.strokeStyle = '#5f5f5f';
+  ctx.lineWidth = size * 0.012;
+  ctx.beginPath();
+  ctx.moveTo(size * 0.03, 0);
+  ctx.quadraticCurveTo(size * 0.21, size * 0.035, size * 0.39, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintFrameBead(ctx, size, cx, cy, radius) {
+  const bead = ctx.createRadialGradient(
+    cx - radius * 0.25,
+    cy - radius * 0.25,
+    radius * 0.08,
+    cx,
+    cy,
+    radius
+  );
+  bead.addColorStop(0, '#ffffff');
+  bead.addColorStop(0.45, '#e2e2e2');
+  bead.addColorStop(0.82, '#9a9a9a');
+  bead.addColorStop(1, '#626262');
+  ctx.fillStyle = bead;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function paintFrameOrnamentBump(size) {
+  const canvas = paintCanvas(size);
+  const ctx = canvas.getContext('2d');
+  const random = paintRandom(707);
+
+  ctx.fillStyle = '#7c7c7c';
+  ctx.fillRect(0, 0, size, size);
+
+  // One rosette of acanthus leaves around a raised bead. Draw the motif
+  // nine times so the repeated tile joins without a seam.
+  const motif = (cx, cy) => {
+    for (const angle of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      paintFrameLeaf(ctx, size, angle);
+    }
+    paintFrameBead(ctx, size, 0, 0, size * 0.15);
+  };
+
+  for (let dx = -1; dx <= 1; dx += 1) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      ctx.save();
+      ctx.translate(size / 2 + dx * size, size / 2 + dy * size);
+      motif(0, 0);
+      ctx.restore();
+    }
+  }
+
+  // Four small beads in the gaps between rosettes.
+  for (const [fx, fy] of [[0, 0], [0.5, 0.5], [1, 0], [0.5, -0.5]]) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        ctx.save();
+        ctx.translate(fx * size + dx * size, fy * size + dy * size);
+        paintFrameBead(ctx, size, 0, 0, size * 0.035);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Worn gilding: shallow pits and tool marks across the raised ornament.
+  for (let i = 0; i < 90; i += 1) {
+    ctx.strokeStyle = random() < 0.5
+      ? `rgba(64, 64, 64, ${0.08 + random() * 0.14})`
+      : `rgba(226, 226, 226, ${0.05 + random() * 0.12})`;
+    ctx.lineWidth = 0.6 + random() * 1.8;
+    const x = random() * size;
+    const y = random() * size;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 3 + random() * 12, y + (random() - 0.5) * 5);
+    ctx.stroke();
+  }
+
+  paintWovenNoise(canvas, 708, 9, 0.5);
+  return canvas;
+}
+
+function paintNormalFromHeight(heightCanvas, strength) {
+  const size = heightCanvas.width;
+  const source = heightCanvas
+    .getContext('2d')
+    .getImageData(0, 0, size, size).data;
+  const canvas = paintCanvas(size);
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(size, size);
+  const data = image.data;
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const heightAt = (px, py) => {
+        const wrapX = (px + size) % size;
+        const wrapY = (py + size) % size;
+        return source[(wrapY * size + wrapX) * 4] / 255;
+      };
+      const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) * strength;
+      const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) * strength;
+      const length = Math.hypot(dx, dy, 1);
+      const index = (y * size + x) * 4;
+      data[index] = paintByte((-dx / length * 0.5 + 0.5) * 255);
+      data[index + 1] = paintByte((-dy / length * 0.5 + 0.5) * 255);
+      data[index + 2] = paintByte((1 / length * 0.5 + 0.5) * 255);
+      data[index + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+function paintFrameRoughness(size) {
+  const canvas = paintCanvas(size);
+  const ctx = canvas.getContext('2d');
+  const random = paintRandom(709);
+
+  ctx.fillStyle = '#cccccc';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 120; i += 1) {
+    const light = random() < 0.5;
+    ctx.fillStyle = light
+      ? `rgba(255, 255, 255, ${0.04 + random() * 0.08})`
+      : `rgba(92, 92, 92, ${0.03 + random() * 0.07})`;
+    const width = 8 + random() * size * 0.3;
+    const height = 2 + random() * size * 0.1;
+    ctx.save();
+    ctx.translate(random() * size, random() * size);
+    ctx.rotate((random() - 0.5) * 0.5);
+    ctx.fillRect(-width / 2, -height / 2, width, height);
+    ctx.restore();
+  }
+
+  paintWovenNoise(canvas, 710, 14, 0);
+  return canvas;
+}
+
+export function createFrameOrnamentCanvases(size = 512) {
+  const bump = paintFrameOrnamentBump(size);
+  return {
+    bump,
+    normal: paintNormalFromHeight(bump, 4.2),
+    roughness: paintFrameRoughness(size)
+  };
+}
+
 // ---- Example crayon paintings, museum labels and wall texts (M-06) ----
 
 const PAINT_DISPLAY = '"Bricolage Grotesque", "Atkinson Hyperlegible", system-ui, sans-serif';
