@@ -12,16 +12,16 @@ const config = JSON.parse(readFileSync(join(ROOT, 'museum.json'), 'utf8'));
 const world = compileMuseum(config);
 
 const ORIGINAL_POSITIONS = {
-  'iedereen-telt': { x: -9.5, y: 1.7, z: -6.82, nx: 0, nz: 1, w: 1.8, h: 1.2 },
-  'ik-heb-een-naam': { x: 0, y: 1.7, z: -6.82, nx: 0, nz: 1, w: 2.0, h: 1.3 },
-  'luister-naar-mij': { x: 9.5, y: 1.7, z: -6.82, nx: 0, nz: 1, w: 1.8, h: 1.2 },
-  'naar-school': { x: -5.18, y: 1.7, z: 0, nx: -1, nz: 0, w: 1.6, h: 1.2 },
-  'spelen-mag': { x: -4.82, y: 1.7, z: 0, nx: 1, nz: 0, w: 1.6, h: 1.2 },
-  'een-veilig-thuis': { x: 4.82, y: 1.7, z: 0, nx: -1, nz: 0, w: 1.6, h: 1.2 },
-  'gezond-groeien': { x: 5.18, y: 1.7, z: 0, nx: 1, nz: 0, w: 1.6, h: 1.2 },
-  'handen-die-beschermen': { x: -9.5, y: 1.7, z: 6.82, nx: 0, nz: -1, w: 1.8, h: 1.2 },
-  'samen-sterk': { x: 9.5, y: 1.7, z: 6.82, nx: 0, nz: -1, w: 1.8, h: 1.2 },
-  'ik-groei': { x: -13.82, y: 1.7, z: 0, nx: 1, nz: 0, w: 2.0, h: 1.3 }
+  'iedereen-telt': { x: -9.5, y: 1.8, z: -6.82, nx: 0, nz: 1, w: 1.8, h: 1.2 },
+  'ik-heb-een-naam': { x: 0, y: 1.95, z: -6.82, nx: 0, nz: 1, w: 2.0, h: 1.3 },
+  'luister-naar-mij': { x: 9.5, y: 1.8, z: -6.82, nx: 0, nz: 1, w: 1.8, h: 1.2 },
+  'naar-school': { x: -5.18, y: 1.8, z: 0, nx: -1, nz: 0, w: 1.6, h: 1.2 },
+  'spelen-mag': { x: -4.82, y: 1.8, z: 0, nx: 1, nz: 0, w: 1.6, h: 1.2 },
+  'een-veilig-thuis': { x: 4.82, y: 1.8, z: 0, nx: -1, nz: 0, w: 1.6, h: 1.2 },
+  'gezond-groeien': { x: 5.18, y: 1.8, z: 0, nx: 1, nz: 0, w: 1.6, h: 1.2 },
+  'handen-die-beschermen': { x: -9.5, y: 1.8, z: 6.82, nx: 0, nz: -1, w: 1.8, h: 1.2 },
+  'samen-sterk': { x: 9.5, y: 1.8, z: 6.82, nx: 0, nz: -1, w: 1.8, h: 1.2 },
+  'ik-groei': { x: -13.82, y: 1.9, z: 0, nx: 1, nz: 0, w: 2.0, h: 1.3 }
 };
 
 test('museum_validates_without_errors', () => {
