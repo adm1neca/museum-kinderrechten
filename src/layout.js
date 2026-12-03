@@ -37,10 +37,36 @@ export const OBSTACLES = [
     minZ: -0.35,
     maxZ: 0.35,
     height: 0.45
+  },
+  {
+    id: 'rail-north',
+    minX: -1.4,
+    maxX: 1.4,
+    minZ: -5.7,
+    maxZ: -5.6,
+    height: 0.9
+  },
+  {
+    id: 'pedestal',
+    minX: -13.6,
+    maxX: -12.9,
+    minZ: -6.6,
+    maxZ: -5.9,
+    height: 1.1
   }
 ];
 
 export const START = { x: 0, z: 4.2, yaw: 0, pitch: 0 };
+
+export const FEATURE_ID = 'ik-heb-een-naam';
+
+export const DOORWAY = {
+  wall: 'east',
+  z: 4.0,
+  width: 1.6,
+  height: 2.8,
+  depth: 3.0
+};
 
 export const ARTWORKS = [
   {
