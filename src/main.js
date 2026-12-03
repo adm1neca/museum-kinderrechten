@@ -1,19 +1,6 @@
 import { EYE_HEIGHT, WALL_THICKNESS, compileMuseum, relingLayout, uncoveredSpans, validateMuseum } from './layout.js';
-import { createDamaskCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases } from './paintings.js';
+import { createDamaskCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases, drawLabel, drawPainting, drawWallText } from './paintings.js';
 import { resolve } from './nav.js';
-
-const PANEL_COLOURS = [
-  0xd98c5f,
-  0x4f9da6,
-  0xd9b44a,
-  0x5f8fc7,
-  0x7fb069,
-  0x9b6b9e,
-  0x5aa87a,
-  0xc95d5d,
-  0xd88b4c,
-  0x6f9f7a
-];
 
 const WAINSCOT_HEIGHT = 1.0;
 const CORNICE_HEIGHT = 0.2;
@@ -1108,51 +1095,113 @@ function buildFeature(museum) {
   );
 }
 
-function loadArtworkImage(art) {
+function loadArtworkImage(art, panel) {
   const loader = new THREE.TextureLoader();
   loader.load(
     art.image,
     (texture) => {
       texture.encoding = THREE.sRGBEncoding;
-      texture.anisotropy = maxAnisotropy;
+      texture.anisotropy = Math.min(8, maxAnisotropy);
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
 
       const image = texture.image;
-      const aspect = image && image.width && image.height
+      const sourceAspect = image && image.width && image.height
         ? image.width / image.height
         : art.w / art.h;
       let width = art.w;
       let height = art.h;
 
-      if (width / height > aspect) width = height * aspect;
-      else height = width / aspect;
+      if (width / height > sourceAspect) width = height * sourceAspect;
+      else height = width / sourceAspect;
 
-      const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(width, height),
-        new THREE.MeshStandardMaterial({
-          map: texture,
-          roughness: 0.75,
-          metalness: 0,
-          envMap,
-          envMapIntensity: 0.3
-        })
-      );
-      mesh.position.set(
-        art.x + art.nx * 0.03,
-        art.y,
-        art.z + art.nz * 0.03
-      );
-      mesh.rotation.y = Math.atan2(art.nx, art.nz);
-      scene.add(mesh);
+      panel.geometry.dispose();
+      panel.geometry = new THREE.PlaneGeometry(width, height);
+      if (panel.material.map) panel.material.map.dispose();
+      panel.material.map = texture;
+      panel.material.needsUpdate = true;
     },
     undefined,
     () => {
       console.warn(
-        `Kunstwerk "${art.id}": de afbeelding kon niet worden geladen; het paneel blijft staan.`
+        `Kunstwerk "${art.id}": de afbeelding kon niet worden geladen; het voorbeeldwerk blijft staan.`
       );
     }
   );
+}
+
+function paintingTexture(art) {
+  const canvas = document.createElement('canvas');
+  drawPainting(canvas, art);
+  const texture = canvasTexture(canvas, { srgb: true });
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
+}
+
+function buildArtworkLabel(art) {
+  const canvas = document.createElement('canvas');
+  drawLabel(canvas, art);
+  const texture = canvasTexture(canvas, { srgb: true });
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+
+  const face = new THREE.MeshStandardMaterial({
+    map: texture,
+    roughness: 0.72,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.2
+  });
+  const edge = new THREE.MeshStandardMaterial({
+    color: 0x16342a,
+    roughness: 0.65,
+    metalness: 0
+  });
+  const plaque = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.14, 0.006),
+    [edge, edge, edge, edge, face, edge]
+  );
+
+  const offset = art.w / 2 + 0.06 + 0.11;
+  plaque.position.set(
+    art.x + art.nz * offset + art.nx * 0.02,
+    1.45,
+    art.z - art.nx * offset + art.nz * 0.02
+  );
+  plaque.rotation.y = Math.atan2(art.nx, art.nz);
+  plaque.receiveShadow = true;
+  scene.add(plaque);
+}
+
+function buildWallTexts(museum) {
+  for (const wallText of museum.wallTexts) {
+    const canvas = document.createElement('canvas');
+    drawWallText(canvas, wallText);
+    const texture = canvasTexture(canvas, { srgb: true });
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+
+    const panel = new THREE.Mesh(
+      new THREE.PlaneGeometry(wallText.w, wallText.h),
+      new THREE.MeshStandardMaterial({
+        map: texture,
+        roughness: 0.8,
+        metalness: 0,
+        envMap,
+        envMapIntensity: 0.2
+      })
+    );
+
+    panel.position.set(
+      wallText.x + wallText.nx * 0.02,
+      wallText.y,
+      wallText.z + wallText.nz * 0.02
+    );
+    panel.rotation.y = Math.atan2(wallText.nx, wallText.nz);
+    panel.receiveShadow = true;
+    scene.add(panel);
+  }
 }
 
 function buildArtworks(museum) {
@@ -1161,11 +1210,11 @@ function buildArtworks(museum) {
     const panel = new THREE.Mesh(
       new THREE.PlaneGeometry(art.w, art.h),
       new THREE.MeshStandardMaterial({
-        color: PANEL_COLOURS[index % PANEL_COLOURS.length],
-        roughness: 0.75,
+        map: paintingTexture(art),
+        roughness: 0.82,
         metalness: 0,
         envMap,
-        envMapIntensity: 0.3
+        envMapIntensity: 0.24
       })
     );
 
@@ -1175,9 +1224,11 @@ function buildArtworks(museum) {
       art.z + art.nz * 0.02
     );
     panel.rotation.y = Math.atan2(art.nx, art.nz);
+    panel.receiveShadow = true;
     scene.add(panel);
 
-    if (art.image) loadArtworkImage(art);
+    if (art.image) loadArtworkImage(art, panel);
+    buildArtworkLabel(art);
 
     if (index >= SPOT_BUDGET) continue;
 
@@ -1397,6 +1448,7 @@ function buildMuseum(museum) {
   buildObjects(museum);
   buildFeature(museum);
   buildArtworks(museum);
+  buildWallTexts(museum);
   buildLights(museum);
 
   renderer.shadowMap.autoUpdate = false;
@@ -1409,9 +1461,26 @@ function buildMuseum(museum) {
   requestAnimationFrame(frame);
 }
 
+function loadMuseumFonts() {
+  if (!document.fonts || typeof document.fonts.load !== 'function') {
+    return Promise.resolve();
+  }
+
+  const fonts = [
+    '700 42px "Bricolage Grotesque"',
+    '400 18px "Atkinson Hyperlegible"',
+    '700 20px "Atkinson Hyperlegible"'
+  ];
+
+  return Promise.race([
+    Promise.all(fonts.map((font) => document.fonts.load(font))).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 1500))
+  ]);
+}
+
 async function startMuseum() {
   try {
-    const config = await loadMuseumConfig();
+    const [config] = await Promise.all([loadMuseumConfig(), loadMuseumFonts()]);
     buildMuseum(compileMuseum(config));
   } catch (error) {
     const errors = Array.isArray(error.museumErrors)
