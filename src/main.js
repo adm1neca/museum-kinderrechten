@@ -1,5 +1,5 @@
-import { EYE_HEIGHT, WALL_THICKNESS, compileMuseum, relingLayout, uncoveredSpans, validateMuseum } from './layout.js';
-import { createDamaskCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases, drawLabel, drawPainting, drawWallText } from './paintings.js';
+import { EYE_HEIGHT, FRAME_WIDTH, WALL_THICKNESS, compileMuseum, fitPicture, frameRingWidths, frameWidthFor, relingLayout, uncoveredSpans, validateMuseum } from './layout.js';
+import { createDamaskCanvases, createFrameOrnamentCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases, drawLabel, drawPainting, drawWallText } from './paintings.js';
 import { resolve } from './nav.js';
 
 const WAINSCOT_HEIGHT = 1.0;
@@ -22,6 +22,14 @@ const DAMASK_PALETTES = {
     vein: '#6b322f'
   }
 };
+const FRAME_RING_DETAIL = {
+  'outer-flat': { depth: 0.024, bevel: 0.004, z: 0.008 },
+  cove: { depth: 0.012, bevel: 0.007, z: 0.004 },
+  ornament: { depth: 0.032, bevel: 0.006, z: 0.006 },
+  bead: { depth: 0.018, bevel: 0.007, z: 0.002 },
+  'inner-slip': { depth: 0.007, bevel: 0.002, z: 0 }
+};
+const WALL_TEXT_EDGE = 0.012;
 
 const CONTROL_KEYS = new Set([
   'KeyW',
@@ -60,6 +68,9 @@ let partitionCoreMaterial = null;
 let fabricMaterial = null;
 let velvetMaterial = null;
 let marbleMaterial = null;
+let goldMaterial = null;
+let ornamentGoldMaterial = null;
+let linenSlipMaterial = null;
 
 let yaw = 0;
 let pitch = 0;
@@ -263,6 +274,53 @@ function setupMaterials() {
     metalness: 0,
     envMap,
     envMapIntensity: 0.55
+  });
+
+  // Gilded frames: a conductor (metalness 1) tinted with gold's linear F0,
+  // never a diffuse albedo. The roughness map spreads it from about 0.30 to
+  // 0.45 so reflections break up instead of reading like grey plastic.
+  const frameCanvases = createFrameOrnamentCanvases(512);
+  const goldRoughness = canvasTexture(frameCanvases.roughness, {
+    repeatX: 5,
+    repeatY: 5
+  });
+  const ornamentBump = canvasTexture(frameCanvases.bump, {
+    repeatX: 22,
+    repeatY: 22
+  });
+  const ornamentNormal = canvasTexture(frameCanvases.normal, {
+    repeatX: 22,
+    repeatY: 22
+  });
+
+  goldMaterial = new THREE.MeshStandardMaterial({
+    color: new THREE.Color().setRGB(1.0, 0.71, 0.29),
+    metalness: 1,
+    roughness: 0.45,
+    roughnessMap: goldRoughness,
+    envMap,
+    envMapIntensity: 1.0
+  });
+
+  ornamentGoldMaterial = new THREE.MeshStandardMaterial({
+    color: new THREE.Color().setRGB(1.0, 0.71, 0.29),
+    metalness: 1,
+    roughness: 0.45,
+    roughnessMap: goldRoughness,
+    bumpMap: ornamentBump,
+    bumpScale: 0.012,
+    normalMap: ornamentNormal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    envMap,
+    envMapIntensity: 1.05
+  });
+
+  linenSlipMaterial = new THREE.MeshStandardMaterial({
+    color: 0xa98954,
+    roughness: 0.92,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.18
   });
 }
 
@@ -1095,7 +1153,7 @@ function buildFeature(museum) {
   );
 }
 
-function loadArtworkImage(art, panel) {
+function loadArtworkImage(art, panel, gildedFrame) {
   const loader = new THREE.TextureLoader();
   loader.load(
     art.image,
@@ -1109,17 +1167,14 @@ function loadArtworkImage(art, panel) {
       const sourceAspect = image && image.width && image.height
         ? image.width / image.height
         : art.w / art.h;
-      let width = art.w;
-      let height = art.h;
-
-      if (width / height > sourceAspect) width = height * sourceAspect;
-      else height = width / sourceAspect;
+      const fitted = fitPicture(art.w, art.h, sourceAspect);
 
       panel.geometry.dispose();
-      panel.geometry = new THREE.PlaneGeometry(width, height);
+      panel.geometry = new THREE.PlaneGeometry(fitted.width, fitted.height);
       if (panel.material.map) panel.material.map.dispose();
       panel.material.map = texture;
       panel.material.needsUpdate = true;
+      gildedFrame.rebuild(fitted.width, fitted.height);
     },
     undefined,
     () => {
@@ -1139,7 +1194,94 @@ function paintingTexture(art) {
   return texture;
 }
 
-function buildArtworkLabel(art) {
+function frameRoundedPath(width, height, radius) {
+  const path = new THREE.Shape();
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  const r = Math.min(radius, halfWidth * 0.9, halfHeight * 0.9);
+
+  path.moveTo(-halfWidth + r, -halfHeight);
+  path.lineTo(halfWidth - r, -halfHeight);
+  path.quadraticCurveTo(halfWidth, -halfHeight, halfWidth, -halfHeight + r);
+  path.lineTo(halfWidth, halfHeight - r);
+  path.quadraticCurveTo(halfWidth, halfHeight, halfWidth - r, halfHeight);
+  path.lineTo(-halfWidth + r, halfHeight);
+  path.quadraticCurveTo(-halfWidth, halfHeight, -halfWidth, halfHeight - r);
+  path.lineTo(-halfWidth, -halfHeight + r);
+  path.quadraticCurveTo(-halfWidth, -halfHeight, -halfWidth + r, -halfHeight);
+  path.closePath();
+  return path;
+}
+
+function frameRingGeometry(width, height, openingWidth, openingHeight, depth, bevel) {
+  const corner = Math.min(0.018, Math.min(width, height) * 0.08);
+  const shape = frameRoundedPath(width, height, corner);
+  shape.holes.push(
+    frameRoundedPath(openingWidth, openingHeight, corner * 0.7)
+  );
+
+  return new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 2,
+    curveSegments: 5,
+    steps: 1
+  });
+}
+
+function buildArtworkFrame(art, borderWidth) {
+  const group = new THREE.Group();
+  group.position.set(art.x + art.nx * 0.02, art.y, art.z + art.nz * 0.02);
+  group.rotation.y = Math.atan2(art.nx, art.nz);
+  scene.add(group);
+
+  const scale = borderWidth / FRAME_WIDTH;
+
+  function rebuild(width, height) {
+    while (group.children.length > 0) {
+      const child = group.children[group.children.length - 1];
+      group.remove(child);
+      child.geometry.dispose();
+    }
+
+    const rings = frameRingWidths(borderWidth);
+    let remaining = borderWidth;
+
+    for (const ring of rings) {
+      const detail = FRAME_RING_DETAIL[ring.kind];
+      const outerWidth = width + remaining * 2;
+      const outerHeight = height + remaining * 2;
+      const innerWidth = outerWidth - ring.width * 2;
+      const innerHeight = outerHeight - ring.width * 2;
+      const geometry = frameRingGeometry(
+        outerWidth,
+        outerHeight,
+        innerWidth,
+        innerHeight,
+        detail.depth * scale,
+        detail.bevel * scale
+      );
+      const mesh = new THREE.Mesh(
+        geometry,
+        ring.kind === 'inner-slip'
+          ? linenSlipMaterial
+          : ring.kind === 'ornament'
+            ? ornamentGoldMaterial
+            : goldMaterial
+      );
+      mesh.position.z = detail.z * scale;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      remaining -= ring.width;
+    }
+  }
+
+  return { group, rebuild };
+}
+
+function buildArtworkLabel(art, frameWidth) {
   const canvas = document.createElement('canvas');
   drawLabel(canvas, art);
   const texture = canvasTexture(canvas, { srgb: true });
@@ -1163,7 +1305,7 @@ function buildArtworkLabel(art) {
     [edge, edge, edge, edge, face, edge]
   );
 
-  const offset = art.w / 2 + 0.06 + 0.11;
+  const offset = art.w / 2 + frameWidth + 0.06 + 0.11;
   plaque.position.set(
     art.x + art.nz * offset + art.nx * 0.02,
     1.45,
@@ -1193,14 +1335,34 @@ function buildWallTexts(museum) {
       })
     );
 
-    panel.position.set(
+    const group = new THREE.Group();
+    group.position.set(
       wallText.x + wallText.nx * 0.02,
       wallText.y,
       wallText.z + wallText.nz * 0.02
     );
-    panel.rotation.y = Math.atan2(wallText.nx, wallText.nz);
+    group.rotation.y = Math.atan2(wallText.nx, wallText.nz);
+    scene.add(group);
+
+    panel.position.set(0, 0, 0);
     panel.receiveShadow = true;
-    scene.add(panel);
+    group.add(panel);
+
+    // A thin gilded edge, not a full picture frame.
+    const edge = new THREE.Mesh(
+      frameRingGeometry(
+        wallText.w + WALL_TEXT_EDGE * 2,
+        wallText.h + WALL_TEXT_EDGE * 2,
+        wallText.w,
+        wallText.h,
+        0.006,
+        0.002
+      ),
+      goldMaterial
+    );
+    edge.position.z = 0.002;
+    edge.receiveShadow = true;
+    group.add(edge);
   }
 }
 
@@ -1227,8 +1389,12 @@ function buildArtworks(museum) {
     panel.receiveShadow = true;
     scene.add(panel);
 
-    if (art.image) loadArtworkImage(art, panel);
-    buildArtworkLabel(art);
+    const borderWidth = frameWidthFor(museum.feature, art.id);
+    const gildedFrame = buildArtworkFrame(art, borderWidth);
+    gildedFrame.rebuild(art.w, art.h);
+
+    if (art.image) loadArtworkImage(art, panel, gildedFrame);
+    buildArtworkLabel(art, borderWidth);
 
     if (index >= SPOT_BUDGET) continue;
 

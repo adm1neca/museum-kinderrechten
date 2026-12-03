@@ -5,6 +5,50 @@ export const PLAYER_RADIUS = 0.35;
 export const VIEW_DISTANCE = 2.6;
 export const WALL_THICKNESS = 0.3;
 
+// ---- Gilded frame profiles (M-07) ----
+
+export const FRAME_WIDTH = 0.14;
+export const FEATURE_FRAME_WIDTH = 0.18;
+
+const FRAME_RING_PROFILE = [
+  { kind: 'outer-flat', width: 0.04 },
+  { kind: 'cove', width: 0.038 },
+  { kind: 'ornament', width: 0.036 },
+  { kind: 'bead', width: 0.014 },
+  { kind: 'inner-slip', width: 0.012 }
+];
+const FRAME_RING_BASE = FRAME_RING_PROFILE.reduce(
+  (sum, ring) => sum + ring.width,
+  0
+);
+
+export function frameWidthFor(featureId, artworkId) {
+  return artworkId === featureId ? FEATURE_FRAME_WIDTH : FRAME_WIDTH;
+}
+
+export function frameRingWidths(borderWidth = FRAME_WIDTH) {
+  const scale = borderWidth / FRAME_RING_BASE;
+  return FRAME_RING_PROFILE.map((ring) => ({
+    kind: ring.kind,
+    width: ring.width * scale
+  }));
+}
+
+export function fitPicture(width, height, sourceAspect) {
+  if (!museumIsNumber(sourceAspect) || !(sourceAspect > 0)) {
+    return { width, height };
+  }
+
+  let fittedWidth = width;
+  let fittedHeight = height;
+  if (fittedWidth / fittedHeight > sourceAspect) {
+    fittedWidth = fittedHeight * sourceAspect;
+  } else {
+    fittedHeight = fittedWidth / sourceAspect;
+  }
+  return { width: fittedWidth, height: fittedHeight };
+}
+
 export const STYLES = [
   'faces',
   'name',
