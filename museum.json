@@ -1,0 +1,220 @@
+{
+  "title": "Museum Kinderrechten",
+  "start": { "room": "grote-zaal", "x": 0, "z": 4.2, "facing": "north" },
+  "rooms": [
+    { "id": "grote-zaal", "name": "Grote zaal", "x": [-14, 14], "z": [-7, 7], "height": 4.6, "walls": "damask-groen", "floor": "parquet" },
+    { "id": "rode-kamer", "name": "Rode kamer", "x": [14, 18], "z": [2.2, 5.8], "height": 3.6, "walls": "damask-rood", "floor": "parquet" }
+  ],
+  "doorways": [
+    { "between": ["grote-zaal", "rode-kamer"], "at": 4.0, "width": 1.6, "height": 2.8 }
+  ],
+  "objects": [
+    { "id": "partition-west", "type": "tussenwand", "room": "grote-zaal", "x": [-5.15, -4.85], "z": [-3, 3], "height": 3.2 },
+    { "id": "partition-east", "type": "tussenwand", "room": "grote-zaal", "x": [4.85, 5.15], "z": [-3, 3], "height": 3.2 },
+    { "id": "bench", "type": "bank", "room": "grote-zaal", "x": [-1.2, 1.2], "z": [-0.35, 0.35], "height": 0.45 },
+    { "id": "rail-north", "type": "reling", "room": "grote-zaal", "x": [-1.4, 1.4], "z": [-5.7, -5.6], "height": 0.9 },
+    { "id": "pedestal", "type": "sokkel", "room": "grote-zaal", "x": [-13.6, -12.9], "z": [-6.6, -5.9], "height": 1.1 }
+  ],
+  "artworks": [
+    {
+      "id": "iedereen-telt",
+      "title": "Iedereen telt",
+      "article": 2,
+      "articleName": "Niet discrimineren",
+      "text": "Alle kinderen hebben dezelfde rechten, wie ze ook zijn en waar ze ook vandaan komen.",
+      "room": "grote-zaal",
+      "wall": "north",
+      "along": 4.5,
+      "centerHeight": 1.7,
+      "width": 1.8,
+      "height": 1.2,
+      "image": null,
+      "style": "faces"
+    },
+    {
+      "id": "ik-heb-een-naam",
+      "title": "Ik heb een naam",
+      "article": 7,
+      "articleName": "Naam en nationaliteit",
+      "text": "Elk kind heeft vanaf de geboorte recht op een naam en een nationaliteit.",
+      "room": "grote-zaal",
+      "wall": "north",
+      "along": 14,
+      "centerHeight": 1.7,
+      "width": 2.0,
+      "height": 1.3,
+      "image": null,
+      "style": "name"
+    },
+    {
+      "id": "luister-naar-mij",
+      "title": "Luister naar mij",
+      "article": 12,
+      "articleName": "Je mening geven",
+      "text": "Kinderen mogen hun mening geven over zaken die hen aangaan, en volwassenen luisteren daar serieus naar.",
+      "room": "grote-zaal",
+      "wall": "north",
+      "along": 23.5,
+      "centerHeight": 1.7,
+      "width": 1.8,
+      "height": 1.2,
+      "image": null,
+      "style": "voice"
+    },
+    {
+      "id": "naar-school",
+      "title": "Naar school",
+      "article": 28,
+      "articleName": "Onderwijs",
+      "text": "Elk kind heeft recht op onderwijs; de basisschool is gratis.",
+      "room": "grote-zaal",
+      "object": "partition-west",
+      "side": "west",
+      "along": 3.0,
+      "centerHeight": 1.7,
+      "width": 1.6,
+      "height": 1.2,
+      "image": null,
+      "style": "school"
+    },
+    {
+      "id": "spelen-mag",
+      "title": "Spelen mag",
+      "article": 31,
+      "articleName": "Spel en vrije tijd",
+      "text": "Elk kind heeft recht op rust, vrije tijd en spelen, en mag meedoen aan cultuur en kunst.",
+      "room": "grote-zaal",
+      "object": "partition-west",
+      "side": "east",
+      "along": 3.0,
+      "centerHeight": 1.7,
+      "width": 1.6,
+      "height": 1.2,
+      "image": null,
+      "style": "kite"
+    },
+    {
+      "id": "een-veilig-thuis",
+      "title": "Een veilig thuis",
+      "article": 27,
+      "articleName": "Goede levensomstandigheden",
+      "text": "Elk kind heeft recht op een leven waarin het goed kan opgroeien, met een veilig huis.",
+      "room": "grote-zaal",
+      "object": "partition-east",
+      "side": "west",
+      "along": 3.0,
+      "centerHeight": 1.7,
+      "width": 1.6,
+      "height": 1.2,
+      "image": null,
+      "style": "home"
+    },
+    {
+      "id": "gezond-groeien",
+      "title": "Gezond groeien",
+      "article": 24,
+      "articleName": "Gezondheid en zorg",
+      "text": "Elk kind heeft recht op de best mogelijke gezondheid en op medische zorg.",
+      "room": "grote-zaal",
+      "object": "partition-east",
+      "side": "east",
+      "along": 3.0,
+      "centerHeight": 1.7,
+      "width": 1.6,
+      "height": 1.2,
+      "image": null,
+      "style": "tree"
+    },
+    {
+      "id": "handen-die-beschermen",
+      "title": "Handen die beschermen",
+      "article": 19,
+      "articleName": "Bescherming tegen geweld",
+      "text": "Kinderen worden beschermd tegen elke vorm van geweld, mishandeling en verwaarlozing.",
+      "room": "grote-zaal",
+      "wall": "south",
+      "along": 23.5,
+      "centerHeight": 1.7,
+      "width": 1.8,
+      "height": 1.2,
+      "image": null,
+      "style": "hands"
+    },
+    {
+      "id": "samen-sterk",
+      "title": "Samen sterk",
+      "article": 15,
+      "articleName": "Samen een club vormen",
+      "text": "Kinderen mogen samenkomen en samen een club of vereniging vormen.",
+      "room": "grote-zaal",
+      "wall": "south",
+      "along": 4.5,
+      "centerHeight": 1.7,
+      "width": 1.8,
+      "height": 1.2,
+      "image": null,
+      "style": "chain"
+    },
+    {
+      "id": "ik-groei",
+      "title": "Ik groei",
+      "article": 6,
+      "articleName": "Leven en ontwikkeling",
+      "text": "Elk kind heeft het recht om te leven en zich zo goed mogelijk te ontwikkelen.",
+      "room": "grote-zaal",
+      "wall": "west",
+      "along": 7,
+      "centerHeight": 1.7,
+      "width": 2.0,
+      "height": 1.3,
+      "image": null,
+      "style": "growth"
+    },
+    {
+      "id": "thuis-in-de-rode-kamer",
+      "title": "Thuis",
+      "article": 27,
+      "articleName": "Goede levensomstandigheden",
+      "text": "Elk kind heeft recht op een veilige plek om thuis te komen.",
+      "room": "rode-kamer",
+      "wall": "east",
+      "along": 1.8,
+      "centerHeight": 1.6,
+      "width": 1.2,
+      "height": 0.9,
+      "image": null,
+      "style": "home"
+    }
+  ],
+  "feature": "ik-heb-een-naam",
+  "wallTexts": [
+    {
+      "id": "intro",
+      "room": "grote-zaal",
+      "wall": "south",
+      "along": 14,
+      "centerHeight": 1.8,
+      "width": 3.2,
+      "height": 1.6,
+      "lines": [
+        "Kinderrechten",
+        "Een virtuele tentoonstelling",
+        "Tien werken, tien rechten uit het VN-Kinderrechtenverdrag"
+      ]
+    },
+    {
+      "id": "verdrag",
+      "room": "grote-zaal",
+      "wall": "east",
+      "along": 7,
+      "centerHeight": 1.8,
+      "width": 3.6,
+      "height": 1.8,
+      "lines": [
+        "54 artikelen",
+        "1989 aangenomen door de Verenigde Naties",
+        "Sinds 1995 geldt het verdrag ook in Nederland"
+      ]
+    }
+  ]
+}
