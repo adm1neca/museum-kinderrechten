@@ -27,7 +27,7 @@ function baseConfig() {
         room: 'a',
         wall: 'north',
         along: 2,
-        centerHeight: 1.5,
+        centerHeight: 1.8,
         width: 1,
         height: 1,
         image: null,
@@ -154,4 +154,33 @@ test('embedded_rejects_unsupported_data_uri', () => {
 
   assertNamedError(config, 'art1');
   assert.ok(validateMuseum(config, { embedded: true }).length > 0);
+});
+
+test('frame_reaching_into_the_panelling', () => {
+  const config = baseConfig();
+  // picture bottom 1.1 m; the feature frame (0.18 m) would reach 0.92 m
+  config.artworks[0].centerHeight = 1.6;
+  assertNamedError(config, 'art1');
+
+  // a normal 0.14 m frame at the same position: 1.1 - 0.14 = 0.96 m, still too low
+  const other = clone(config.artworks[0]);
+  other.id = 'art2';
+  other.along = 6;
+  other.centerHeight = 1.8;
+  config.artworks.push(other);
+  config.feature = 'art2';
+  assertNamedError(config, 'art1');
+
+  config.artworks[0].centerHeight = 1.7; // bottom 1.2, frame bottom 1.06
+  assert.deepEqual(errorsFor(config), []);
+});
+
+test('frame_reaching_the_cornice', () => {
+  const config = baseConfig();
+  // room height 3: frame top must be at most 2.65 m; picture top 2.5 + 0.18
+  config.artworks[0].centerHeight = 2.0;
+  assertNamedError(config, 'art1');
+  config.artworks[0].height = 0.8;
+  config.artworks[0].centerHeight = 2.0; // top 2.4 + 0.18 = 2.58
+  assert.deepEqual(errorsFor(config), []);
 });

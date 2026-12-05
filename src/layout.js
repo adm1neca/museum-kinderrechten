@@ -26,6 +26,26 @@ export function frameWidthFor(featureId, artworkId) {
   return artworkId === featureId ? FEATURE_FRAME_WIDTH : FRAME_WIDTH;
 }
 
+// Plinth pieces for a pedestal ("sokkel"): widths stay inside the footprint
+// and the stacked heights add up to exactly the object height.
+export function sokkelPieces(width, depth, height) {
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+  const edge = Math.min(0.08, height * 0.2);
+  return {
+    edge,
+    body: height - edge * 2,
+    base: { width, depth },
+    mid: {
+      width: clamp(width - 0.05, width * 0.6, width),
+      depth: clamp(depth - 0.05, depth * 0.6, depth)
+    },
+    cap: {
+      width: clamp(width - 0.02, width * 0.8, width),
+      depth: clamp(depth - 0.02, depth * 0.8, depth)
+    }
+  };
+}
+
 export function frameRingWidths(borderWidth = FRAME_WIDTH) {
   const scale = borderWidth / FRAME_RING_BASE;
   return FRAME_RING_PROFILE.map((ring) => ({
@@ -460,7 +480,7 @@ function compiledPicture(item, roomsById, objectsById) {
 }
 
 function validatePicture(item, index, kind, context) {
-  const { errors, roomsById, objectsById, doorGeometries, embedded } = context;
+  const { errors, roomsById, objectsById, doorGeometries, embedded, featureId } = context;
   const label = museumIdLabel(item, index, kind);
 
   if (!museumIsText(item.room)) {
@@ -554,6 +574,19 @@ function validatePicture(item, index, kind, context) {
       errors.push(
         `${label}: hangt te hoog (bovenkant ${museumFormat(top)} m, maximaal ${museumFormat(room.height - 0.3)} m)`
       );
+    }
+    if (kind === 'Kunstwerk') {
+      const frame = frameWidthFor(featureId, item.id);
+      if (bottom - frame < 1.02 - 1e-9) {
+        errors.push(
+          `${label}: de lijst reikt in de lambrisering (onderkant lijst ${museumFormat(bottom - frame)} m, minstens 1.02 m nodig)`
+        );
+      }
+      if (top + frame > room.height - 0.35 + 1e-9) {
+        errors.push(
+          `${label}: de lijst reikt tot aan de kroonlijst (bovenkant lijst ${museumFormat(top + frame)} m, maximaal ${museumFormat(room.height - 0.35)} m)`
+        );
+      }
     }
   }
 
@@ -852,7 +885,7 @@ export function validateMuseum(cfg, { embedded = false } = {}) {
     }
   }
 
-  const pictureContext = { errors, roomsById, objectsById, doorGeometries, embedded };
+  const pictureContext = { errors, roomsById, objectsById, doorGeometries, embedded, featureId: cfg.feature };
   const pictures = [];
   for (let index = 0; index < artworks.length; index += 1) {
     const item = artworks[index] && typeof artworks[index] === 'object' ? artworks[index] : {};

@@ -144,7 +144,7 @@ function paintDamaskMotif(ctx, cx, cy, mw, mh, tone, detail) {
 }
 
 function paintWovenNoise(canvas, seed, amplitude, weave) {
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = image.data;
   const random = paintRandom(seed);
@@ -166,8 +166,8 @@ function paintWovenNoise(canvas, seed, amplitude, weave) {
 export function createDamaskCanvases(size = 512, palette = null) {
   const colourCanvas = paintCanvas(size);
   const roughCanvas = paintCanvas(size);
-  const colour = colourCanvas.getContext('2d');
-  const rough = roughCanvas.getContext('2d');
+  const colour = colourCanvas.getContext('2d', { willReadFrequently: true });
+  const rough = roughCanvas.getContext('2d', { willReadFrequently: true });
   const tones = palette || {
     base: '#6f7d5e',
     motif: '#7f8b68',
@@ -207,8 +207,8 @@ export function createDamaskCanvases(size = 512, palette = null) {
 export function createMahoganyCanvases(size = 512) {
   const colourCanvas = paintCanvas(size);
   const roughCanvas = paintCanvas(size);
-  const colour = colourCanvas.getContext('2d');
-  const rough = roughCanvas.getContext('2d');
+  const colour = colourCanvas.getContext('2d', { willReadFrequently: true });
+  const rough = roughCanvas.getContext('2d', { willReadFrequently: true });
   const random = paintRandom(77);
 
   colour.fillStyle = '#4a2718';
@@ -317,8 +317,8 @@ function paintParquetPlank(colour, rough, x, y, length, width, fill, roughFill, 
 export function createParquetCanvases(size = 1024) {
   const colourCanvas = paintCanvas(size);
   const roughCanvas = paintCanvas(size);
-  const colour = colourCanvas.getContext('2d');
-  const rough = roughCanvas.getContext('2d');
+  const colour = colourCanvas.getContext('2d', { willReadFrequently: true });
+  const rough = roughCanvas.getContext('2d', { willReadFrequently: true });
   const random = paintRandom(202);
 
   const metres = 2.2;
@@ -369,8 +369,8 @@ export function createParquetCanvases(size = 1024) {
 export function createPlasterCanvases(size = 256) {
   const colourCanvas = paintCanvas(size);
   const roughCanvas = paintCanvas(size);
-  const colour = colourCanvas.getContext('2d');
-  const rough = roughCanvas.getContext('2d');
+  const colour = colourCanvas.getContext('2d', { willReadFrequently: true });
+  const rough = roughCanvas.getContext('2d', { willReadFrequently: true });
   const random = paintRandom(404);
 
   colour.fillStyle = '#e9dfcb';
@@ -440,7 +440,7 @@ function paintFrameBead(ctx, size, cx, cy, radius) {
 
 function paintFrameOrnamentBump(size) {
   const canvas = paintCanvas(size);
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const random = paintRandom(707);
 
   ctx.fillStyle = '#7c7c7c';
@@ -497,10 +497,10 @@ function paintFrameOrnamentBump(size) {
 function paintNormalFromHeight(heightCanvas, strength) {
   const size = heightCanvas.width;
   const source = heightCanvas
-    .getContext('2d')
+    .getContext('2d', { willReadFrequently: true })
     .getImageData(0, 0, size, size).data;
   const canvas = paintCanvas(size);
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const image = ctx.createImageData(size, size);
   const data = image.data;
 
@@ -528,7 +528,7 @@ function paintNormalFromHeight(heightCanvas, strength) {
 
 function paintFrameRoughness(size) {
   const canvas = paintCanvas(size);
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const random = paintRandom(709);
 
   ctx.fillStyle = '#cccccc';
@@ -1392,20 +1392,22 @@ function paintHands(ctx, random, width, height) {
   const colours = ['#e0564a', '#2f7fb8', '#e0a12c', '#3f9a63', '#8a57a8', '#d96b2f'];
   const centreX = width / 2;
   const centreY = height / 2;
-  const ring = Math.min(width, height) * 0.34;
+  const unit = Math.min(width, height);
+  const ringY = unit * 0.32;
+  const ringX = ringY * 1.4;
 
-  paintHeart(ctx, random, centreX, centreY, Math.min(width, height) * 0.24, '#d94f43');
+  paintHeart(ctx, random, centreX, centreY, unit * 0.24, '#d94f43');
 
   for (let index = 0; index < 10; index += 1) {
     const angle = -Math.PI / 2 + (index / 10) * Math.PI * 2;
-    const x = centreX + Math.cos(angle) * ring;
-    const y = centreY + Math.sin(angle) * ring;
+    const x = centreX + Math.cos(angle) * ringX;
+    const y = centreY + Math.sin(angle) * ringY;
     paintHandprint(
       ctx,
       random,
       x,
       y,
-      Math.min(width, height) * 0.085,
+      unit * 0.136,
       angle - Math.PI / 2,
       colours[index % colours.length]
     );
@@ -1488,6 +1490,7 @@ function paintGrowth(ctx, random, width, height) {
   const stages = [0.16, 0.38, 0.6, 0.82];
   const centres = stages.map((fraction) => width * fraction);
   const baseY = groundY + 8;
+  const rise = 1.8;
 
   // Stage one: a seed half buried in the soil.
   paintCrayonShape(
@@ -1503,54 +1506,54 @@ function paintGrowth(ctx, random, width, height) {
   );
 
   // Stage two: a sprout with two seed leaves.
-  paintCrayonLine(ctx, random, [[centres[1], baseY], [centres[1], baseY - 62]], '#4f8f3a', 8);
+  paintCrayonLine(ctx, random, [[centres[1], baseY], [centres[1], baseY - 62 * rise]], '#4f8f3a', 8);
   for (const side of [-1, 1]) {
     paintCrayonShape(
       ctx,
       random,
       (context) => {
-        context.ellipse(centres[1] + side * 34, baseY - 66, 38, 18, side * 0.5, 0, Math.PI * 2);
+        context.ellipse(centres[1] + side * 34, baseY - 66 * rise, 38, 18, side * 0.5, 0, Math.PI * 2);
       },
       '#6aa64f',
-      [centres[1] + side * 34 - 40, baseY - 88, 80, 44],
+      [centres[1] + side * 34 - 40, baseY - 88 * rise, 80, 44],
       '#3f6b2c',
       3
     );
   }
 
   // Stage three: a small plant with three leaves.
-  paintCrayonLine(ctx, random, [[centres[2], baseY], [centres[2], baseY - 128]], '#4f8f3a', 9);
-  const leaves = [[-0.55, -78], [0.55, -98], [-0.45, -122]];
+  paintCrayonLine(ctx, random, [[centres[2], baseY], [centres[2], baseY - 128 * rise]], '#4f8f3a', 9);
+  const leaves = [[-0.55, -78 * rise], [0.55, -98 * rise], [-0.45, -122 * rise]];
   for (const [side, offset] of leaves) {
     paintCrayonShape(
       ctx,
       random,
       (context) => {
-        context.ellipse(centres[2] + side * 34, baseY + offset, 40, 18, side * 0.55, 0, Math.PI * 2);
+        context.ellipse(centres[2] + side * 38, baseY + offset, 48, 21, side * 0.55, 0, Math.PI * 2);
       },
       '#6aa64f',
-      [centres[2] + side * 34 - 42, baseY + offset - 22, 84, 44],
+      [centres[2] + side * 38 - 50, baseY + offset - 26, 100, 52],
       '#3f6b2c',
       3
     );
   }
 
   // Stage four: a flower with petals and a warm centre.
-  paintCrayonLine(ctx, random, [[centres[3], baseY], [centres[3], baseY - 200]], '#4f8f3a', 10);
-  for (const [side, offset] of [[-0.6, -90], [0.6, -120]]) {
+  paintCrayonLine(ctx, random, [[centres[3], baseY], [centres[3], baseY - 200 * rise]], '#4f8f3a', 10);
+  for (const [side, offset] of [[-0.6, -90 * rise], [0.6, -120 * rise]]) {
     paintCrayonShape(
       ctx,
       random,
       (context) => {
-        context.ellipse(centres[3] + side * 38, baseY + offset, 44, 19, side * 0.55, 0, Math.PI * 2);
+        context.ellipse(centres[3] + side * 44, baseY + offset, 56, 24, side * 0.55, 0, Math.PI * 2);
       },
       '#6aa64f',
-      [centres[3] + side * 38 - 46, baseY + offset - 22, 92, 44],
+      [centres[3] + side * 44 - 58, baseY + offset - 28, 116, 56],
       '#3f6b2c',
       3
     );
   }
-  const flowerY = baseY - 215;
+  const flowerY = baseY - 215 * rise;
   for (let index = 0; index < 7; index += 1) {
     const angle = (index / 7) * Math.PI * 2;
     const x = centres[3] + Math.cos(angle) * 52;
@@ -1574,6 +1577,20 @@ function paintGrowth(ctx, random, width, height) {
     '#8a5b22',
     3
   );
+
+  // A few grass tufts on the ground strip.
+  for (const fraction of [0.06, 0.27, 0.49, 0.71, 0.93]) {
+    const x = width * fraction + (random() - 0.5) * 30;
+    for (const lean of [-22, 0, 22]) {
+      paintCrayonLine(
+        ctx,
+        random,
+        [[x, groundY + 24], [x + lean * 0.5, groundY - 10], [x + lean, groundY - 36 - random() * 14]],
+        '#4f8f3a',
+        6
+      );
+    }
+  }
 }
 
 const paintingPainters = {
