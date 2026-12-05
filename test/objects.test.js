@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { relingLayout, uncoveredSpans } from '../src/layout.js';
+import { relingLayout, sokkelPieces, uncoveredSpans } from '../src/layout.js';
 
 function close(actual, expected) {
   assert.ok(
@@ -45,4 +45,21 @@ test('reling_posts_follow_a_deep_footprint', () => {
   close(layout.posts[1].x, 2.05);
   close(layout.posts[1].z, 1.95);
   close(layout.railLength, 3.9);
+});
+
+test('sokkel_pieces_of_a_tiny_pedestal_stay_inside_the_footprint', () => {
+  const pieces = sokkelPieces(0.08, 0.08, 0.15);
+  close(pieces.edge * 2 + pieces.body, 0.15);
+  assert.ok(pieces.body > 0);
+  for (const part of [pieces.base, pieces.mid, pieces.cap]) {
+    assert.ok(part.width <= 0.08 + 1e-9 && part.depth <= 0.08 + 1e-9);
+    assert.ok(part.width > 0 && part.depth > 0);
+  }
+});
+
+test('sokkel_pieces_of_a_normal_pedestal_end_at_its_height', () => {
+  const pieces = sokkelPieces(0.5, 0.4, 1.1);
+  close(pieces.edge * 2 + pieces.body, 1.1);
+  close(pieces.mid.width, 0.45);
+  close(pieces.cap.depth, 0.38);
 });

@@ -1,4 +1,4 @@
-import { EYE_HEIGHT, FRAME_WIDTH, WALL_THICKNESS, compileMuseum, fitPicture, frameRingWidths, frameWidthFor, relingLayout, uncoveredSpans, validateMuseum } from './layout.js';
+import { EYE_HEIGHT, FRAME_WIDTH, WALL_THICKNESS, compileMuseum, fitPicture, frameRingWidths, frameWidthFor, relingLayout, sokkelPieces, uncoveredSpans, validateMuseum } from './layout.js';
 import { createDamaskCanvases, createFrameOrnamentCanvases, createMahoganyCanvases, createParquetCanvases, createPlasterCanvases, drawLabel, drawPainting, drawWallText } from './paintings.js';
 import { angleDelta, artworkIdFromObject, artworkInView, closeViewFor, easeInOutSine, nextArtworkId, poseForLink, resolve, roomAt, segmentBlocked, travelDuration, welcomeSentence } from './nav.js';
 
@@ -76,6 +76,7 @@ let corniceMaterial = null;
 let wallCoreMaterial = null;
 let partitionCoreMaterial = null;
 let fabricMaterial = null;
+let featurePanelMaterial = null;
 let velvetMaterial = null;
 let marbleMaterial = null;
 let goldMaterial = null;
@@ -283,8 +284,16 @@ function setupMaterials() {
     envMapIntensity: 0.15
   });
 
+  featurePanelMaterial = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0x1b3626).convertSRGBToLinear(),
+    roughness: 0.97,
+    metalness: 0,
+    envMap,
+    envMapIntensity: 0.1
+  });
+
   velvetMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x1f4633,
+    color: new THREE.Color(0x24452f).convertSRGBToLinear(),
     roughness: 0.94,
     metalness: 0,
     clearcoat: 0.08,
@@ -292,10 +301,13 @@ function setupMaterials() {
     envMap,
     envMapIntensity: 0.22
   });
+  // Faint lighter sheen at grazing angles (r128 uses a Color here).
+  velvetMaterial.sheen = new THREE.Color(0x3f6e51).convertSRGBToLinear();
 
   marbleMaterial = new THREE.MeshStandardMaterial({
     color: 0xf1ede3,
-    roughness: 0.46,
+    roughness: 0.5,
+    roughnessMap: canvasTexture(plasterCanvases.roughness),
     metalness: 0,
     envMap,
     envMapIntensity: 0.55
@@ -919,34 +931,34 @@ function buildSokkel(object) {
   const depth = object.maxZ - object.minZ;
   const centreX = (object.minX + object.maxX) / 2;
   const centreZ = (object.minZ + object.maxZ) / 2;
-  const bodyHeight = Math.max(0.08, object.height - 0.16);
+  const pieces = sokkelPieces(width, depth, object.height);
 
   addBox(
-    width,
-    0.08,
-    depth,
+    pieces.base.width,
+    pieces.edge,
+    pieces.base.depth,
     centreX,
-    0.04,
+    pieces.edge / 2,
     centreZ,
     mahoganyUpright,
     { wood: true, castShadow: true }
   );
   addBox(
-    Math.max(0.1, width - 0.05),
-    bodyHeight,
-    Math.max(0.1, depth - 0.05),
+    pieces.mid.width,
+    pieces.body,
+    pieces.mid.depth,
     centreX,
-    0.08 + bodyHeight / 2,
+    pieces.edge + pieces.body / 2,
     centreZ,
     mahoganyFlat,
     { wood: true, castShadow: true }
   );
   addBox(
-    Math.max(0.1, width - 0.02),
-    0.08,
-    Math.max(0.1, depth - 0.02),
+    pieces.cap.width,
+    pieces.edge,
+    pieces.cap.depth,
     centreX,
-    object.height - 0.04,
+    object.height - pieces.edge / 2,
     centreZ,
     mahoganyUpright,
     { wood: true, castShadow: true }
@@ -1121,9 +1133,15 @@ function buildFeature(museum) {
   group.rotation.y = Math.atan2(feature.nx, feature.nz);
   scene.add(group);
 
-  const panelWidth = 2.8;
-  const panelHeight = 1.8;
-  const panelCentreY = 1.95;
+  const frame = frameWidthFor(museum.feature, feature.id);
+  const room = museum.rooms.find((item) => item.id === feature.room);
+  const roomHeight = room ? room.height : 3.2;
+  const margin = frame + 0.35;
+  const panelWidth = feature.w + margin * 2;
+  const panelBottom = Math.max(WAINSCOT_HEIGHT, feature.y - feature.h / 2 - margin);
+  const panelTop = Math.min(roomHeight - CORNICE_HEIGHT, feature.y + feature.h / 2 + margin);
+  const panelHeight = panelTop - panelBottom;
+  const panelCentreY = (panelTop + panelBottom) / 2;
 
   addLocalBox(
     group,
@@ -1133,7 +1151,7 @@ function buildFeature(museum) {
     0,
     panelCentreY,
     -0.008,
-    fabricMaterial,
+    featurePanelMaterial,
     false
   );
   addLocalBox(
@@ -1459,11 +1477,11 @@ function buildLights(museum) {
   const centreX = (minX + maxX) / 2;
   const centreZ = (minZ + maxZ) / 2;
 
-  const hemisphere = new THREE.HemisphereLight(0xfff3df, 0xd8c8ad, 0.52);
+  const hemisphere = new THREE.HemisphereLight(0xfff3df, 0xd8c8ad, 0.35);
   hemisphere.position.set(centreX, maxHeight, centreZ);
   scene.add(hemisphere);
 
-  const ambient = new THREE.AmbientLight(0xffe2bd, 0.18);
+  const ambient = new THREE.AmbientLight(0xffe2bd, 0.12);
   scene.add(ambient);
 
   const keyLight = new THREE.DirectionalLight(0xffedd0, 0.5);
@@ -1923,9 +1941,15 @@ function injectHudStyles() {
       }
     }
 
+    /* While inspecting, the works list gives way to the info card so the two
+       never overlap on tablet and laptop sizes. */
+    @media (min-width: 700px) and (max-width: 1399px), (min-width: 700px) and (max-height: 899px) {
+      .works-panel.inspecting { display: none; }
+    }
+
     @media (pointer: coarse) {
       .touch-controls { display: flex; }
-      .info-card { bottom: 92px; }
+      .info-card { bottom: 92px; max-height: calc(100vh - 110px); }
       #help { display: none; }
     }
   `;
@@ -2150,6 +2174,7 @@ function showInfoCard(art) {
   hud.infoCard.hidden = false;
   if (hud.setWorksOpen) hud.setWorksOpen(false);
   if (hud.worksToggle) hud.worksToggle.hidden = true;
+  if (hud.worksPanel) hud.worksPanel.classList.add('inspecting');
   hud.infoBack.focus();
 }
 
@@ -2159,6 +2184,7 @@ function hideInfoCard() {
   const wasOpen = !hud.infoCard.hidden;
   hud.infoCard.hidden = true;
   if (hud.worksToggle) hud.worksToggle.hidden = false;
+  if (hud.worksPanel) hud.worksPanel.classList.remove('inspecting');
 
   if (wasOpen && inspectOpener && typeof inspectOpener.focus === 'function') {
     inspectOpener.focus();
@@ -2673,7 +2699,7 @@ function buildMuseum(museum) {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.96;
+  renderer.toneMappingExposure = 0.9;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   app.appendChild(renderer.domElement);
@@ -2713,7 +2739,8 @@ function loadMuseumFonts() {
   const fonts = [
     '700 42px "Bricolage Grotesque"',
     '400 18px "Atkinson Hyperlegible"',
-    '700 20px "Atkinson Hyperlegible"'
+    '700 20px "Atkinson Hyperlegible"',
+    'italic 400 14px "Atkinson Hyperlegible"'
   ];
 
   return Promise.race([
