@@ -285,7 +285,7 @@ function setupMaterials() {
   });
 
   featurePanelMaterial = new THREE.MeshStandardMaterial({
-    color: 0x1b3626,
+    color: new THREE.Color(0x1b3626).convertSRGBToLinear(),
     roughness: 0.97,
     metalness: 0,
     envMap,
@@ -293,7 +293,7 @@ function setupMaterials() {
   });
 
   velvetMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x24452f,
+    color: new THREE.Color(0x24452f).convertSRGBToLinear(),
     roughness: 0.94,
     metalness: 0,
     clearcoat: 0.08,
@@ -302,11 +302,11 @@ function setupMaterials() {
     envMapIntensity: 0.22
   });
   // Faint lighter sheen at grazing angles (r128 uses a Color here).
-  velvetMaterial.sheen = new THREE.Color(0x3f6e51);
+  velvetMaterial.sheen = new THREE.Color(0x3f6e51).convertSRGBToLinear();
 
   marbleMaterial = new THREE.MeshStandardMaterial({
     color: 0xf1ede3,
-    roughness: 1,
+    roughness: 0.5,
     roughnessMap: canvasTexture(plasterCanvases.roughness),
     metalness: 0,
     envMap,
