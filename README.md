@@ -51,6 +51,7 @@ of
 
 De bouw controleert onder andere dat:
 - het werk op de wand past;
+- de lijst niet in de houten lambrisering (tot 1 m) of tegen de kroonlijst onder het plafond komt: onderkant van het werk min de lijst minstens 1,02 m, bovenkant plus de lijst hooguit 0,35 m onder het plafond;
 - het niet over een ander werk of een deuropening hangt;
 - je er nog voor kunt staan.
 
