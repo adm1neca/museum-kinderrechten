@@ -22,6 +22,10 @@ A virtual museum for a children's rights project: one gallery hall in the browse
   - `scripts/build.mjs`: makes `dist/index.html`, a single self-contained file (see the task).
   - `test/*.test.js`: `node:test` tests for `layout.js`, `nav.js` and `museum.json`.
 
+## Knowledge base
+
+Read before the task: `CONTEXT.md` (the glossary: use its terms in code, tests and messages) and `docs/adr/` (decisions and why). `museum.json` is the content; the task text in `factory/tasks/` is the done contract (its tests and the gate). A change to a term, a rule or a decision updates these files in the same pull request (done by the supervisor; builders report it).
+
 ## Guides
 
 `docs/skills/` holds 3D technique guides (MIT, from MengTo/Skills). When a task names one, read it before writing code. They target newer Three.js; use the r128 equivalent of any API r128 lacks.
@@ -30,9 +34,17 @@ A virtual museum for a children's rights project: one gallery hall in the browse
 
 - The gate is `bash scripts/verify.sh`. A task is done only when it exits 0. Run it before you finish.
 - Do not change `scripts/verify.sh`, `AGENTS.md`, `package.json` or `factory/`. If the task seems to need that, stop and report.
-- Tests first: write the tests the task lists, see them fail, then write the code.
+- Tests first: write the tests the task lists, see them fail for the right reason, then write the code. A bug fix starts with a test that reproduces the bug.
+- Test behaviour, including the edges: for a limit such as the 1.02 m panelling, test just inside, exactly at and just outside it, and check the values a function returns or reports, not only that it returned something.
 - Units are metres. World axes: x east-west (long axis of the hall), y up, z north-south; north is −z. Floor at y = 0.
 - Camera yaw convention: yaw 0 looks toward −z; forward = (−sin yaw, 0, −cos yaw). Use rotation order `'YXZ'`.
 - No real children's names, photos or personal data. Artworks are clearly marked as example works (`Voorbeeldwerk`).
 - No `eval`, no `innerHTML` with interpolated data (build DOM with `textContent`), no network calls at runtime besides the allowed CDN and fonts.
 - Keep each change under about 600 changed lines. If the task needs more, do the listed parts and report what is left.
+
+## Review and mutation testing
+
+These steps run outside your sandbox, after the gate; you do not run them.
+
+- An independent reviewer (another model, fresh context) checks every patch against the task and tries to break it.
+- Mutation testing on the changed lines of the pure modules listed in `.mutation-scope` (`~/bin/mutate <repo>` on the box, using Stryker with `node --test`). Each surviving mutant gets a test that kills it, or a one-line reason in the pull request why it is harmless (for example a cosmetic constant). Advisory during the trial; it does not block merging.

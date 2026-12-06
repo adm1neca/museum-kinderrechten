@@ -1,0 +1,4 @@
+# Mutation scope: pure logic only (AGENTS.md, "Mutation testing").
+# main.js and paintings.js need a browser and are not mutated.
+node-test src/layout.js
+node-test src/nav.js
